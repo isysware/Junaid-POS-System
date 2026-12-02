@@ -5330,17 +5330,18 @@ export class MockErpService implements IErpService {
       }
 
       const fresh = createInitialDemoWorkspace();
-      // Preserve configured branding, language/timezone, units & custom user accounts/privileges across reset
-      fresh.settings = {
-        ...record.settings,
-        businessDate: fresh.settings.businessDate,
-        updatedAt: new Date().toISOString(),
-      };
-      fresh.unitSettings = { ...record.unitSettings };
-      fresh.users = structuredClone(record.users);
-      fresh.autoBackupEnabled = record.autoBackupEnabled;
+      const nowIso = new Date().toISOString();
 
       if (parsed.data.mode === 'transactions') {
+        // Preserve configured branding, language/timezone, units, custom users & masters when clearing only transactions
+        fresh.settings = {
+          ...record.settings,
+          businessDate: fresh.settings.businessDate,
+          updatedAt: nowIso,
+        };
+        fresh.unitSettings = { ...record.unitSettings };
+        fresh.users = structuredClone(record.users);
+        fresh.autoBackupEnabled = record.autoBackupEnabled;
         fresh.contacts = record.contacts.map((c) => ({ ...c, hasActivity: false }));
         fresh.employees = record.employees.map((e) => ({ ...e, hasActivity: false }));
         fresh.products = record.products.map((p) => ({ ...p, hasActivity: false, openingStock: '0' }));
@@ -5361,18 +5362,38 @@ export class MockErpService implements IErpService {
           layerSeq: 0,
           supplierPurchaseSeq: {},
         };
+      } else {
+        // Full workspace reset ('all'): restore clean project branding (iSysware Trading ERP),
+        // remove legacy/sample company details, users & sequences, keeping only locale/print preferences.
+        fresh.settings = {
+          ...fresh.settings,
+          language: record.settings.language,
+          timezone: record.settings.timezone,
+          printWidthMm: record.settings.printWidthMm,
+          updatedAt: nowIso,
+        };
+        fresh.autoBackupEnabled = record.autoBackupEnabled;
       }
 
       this.recordIdempotency(fresh, meta, { op: 'resetDemoWorkspace', ...parsed.data }, fresh.settings);
       const backend = await writeDemoWorkspace(fresh);
-      const currentSession = readDemoSession();
+      const freshOwner = fresh.users.find((u) => u.id === actor.id) ?? fresh.users[0]!;
+      const nextSession: AuthSession = {
+        userId: freshOwner.id,
+        username: freshOwner.username,
+        displayName: freshOwner.displayName,
+        isProtectedOwner: freshOwner.isProtectedOwner,
+        privileges: [...freshOwner.privileges],
+        loggedInAt: readDemoSession()?.loggedInAt ?? nowIso,
+      };
+      writeDemoSession(nextSession);
 
       return {
         ok: true,
         data: {
           settings: fresh.settings,
           unitSettings: fresh.unitSettings,
-          session: currentSession,
+          session: nextSession,
           storageBackend: backend,
         },
       };

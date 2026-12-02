@@ -22,6 +22,7 @@ import {
   type TradeDocument,
 } from '@shared/index';
 import { erpService } from '@/services/erpService';
+import { getLocalIsoDate } from '@/lib/date';
 import { createRequestId } from '@/lib/utils';
 import { useAppStore } from '@/store/useAppStore';
 import { PageHeader } from '@/components/common/PageHeader';
@@ -101,7 +102,9 @@ function safeMoneyPaisa(val: string): number {
 
 export function PaymentsPage({ routeKind }: PaymentsPageProps) {
   const { t, i18n } = useTranslation();
-  const businessDate = useAppStore((s) => s.settings?.businessDate ?? '2026-04-06');
+  const businessDate = useAppStore(
+    (s) => s.settings?.businessDate ?? getLocalIsoDate(s.settings?.timezone),
+  );
   const showToast = useAppStore((s) => s.showToast);
   const isUrdu = i18n.language === 'ur';
 

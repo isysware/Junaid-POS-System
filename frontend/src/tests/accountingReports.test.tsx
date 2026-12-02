@@ -5,6 +5,7 @@ import {
   computeTrialBalance,
 } from '@shared/index';
 import { MockErpService } from '@/mocks/mockErpService';
+import { seedTestSampleWorkspace } from './testFixtures';
 
 describe('Accounting Vouchers, COA & Reports Integration (F5/F6)', () => {
   let service: MockErpService;
@@ -12,6 +13,7 @@ describe('Accounting Vouchers, COA & Reports Integration (F5/F6)', () => {
   beforeEach(async () => {
     window.localStorage.clear();
     window.sessionStorage.clear();
+    await seedTestSampleWorkspace();
     service = new MockErpService();
     await service.getBootstrapState();
     const loginRes = await service.login({ username: 'owner', password: 'demo123' });

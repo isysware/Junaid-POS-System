@@ -11,6 +11,7 @@ import {
 } from '@shared/index';
 import { erpService } from '@/services/erpService';
 import { clearMemoryDemoFallback } from '@/mocks/demoDb';
+import { seedTestSampleWorkspace } from './testFixtures';
 import { createRequestId } from '@/lib/utils';
 import { useAppStore } from '@/store/useAppStore';
 import { ContactLedgersReportPage } from '@/features/reports/ContactLedgersReportPage';
@@ -23,7 +24,7 @@ import { DailyTransactionsPage } from '@/features/accounts/DailyTransactionsPage
 import { InvoicePrintPage } from '@/features/reports/InvoicePrintPage';
 
 async function setupCleanOwnerWorkspace() {
-  clearMemoryDemoFallback();
+  await seedTestSampleWorkspace();
   const loginRes = await erpService.login(
     { username: 'owner', password: 'demo123' },
     { requestId: createRequestId() },

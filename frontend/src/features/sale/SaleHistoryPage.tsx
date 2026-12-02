@@ -9,6 +9,7 @@ import {
   type TradeDocument,
 } from '@shared/index';
 import { erpService } from '@/services/erpService';
+import { getLocalIsoDate } from '@/lib/date';
 import { useAppStore } from '@/store/useAppStore';
 import { PageHeader } from '@/components/common/PageHeader';
 import { Panel } from '@/components/common/Panel';
@@ -33,7 +34,9 @@ function getDocStatus(doc: TradeDocument): Exclude<InvoiceStatusFilter, 'all'> {
 export function SaleHistoryPage() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
-  const businessDate = useAppStore((s) => s.settings?.businessDate ?? '2026-04-06');
+  const businessDate = useAppStore(
+    (s) => s.settings?.businessDate ?? getLocalIsoDate(s.settings?.timezone),
+  );
   const isUrdu = i18n.language === 'ur';
 
   const [docs, setDocs] = React.useState<TradeDocument[]>([]);

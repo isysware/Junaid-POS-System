@@ -10,9 +10,11 @@ import {
 import { App } from '@/app/App';
 import { useAppStore } from '@/store/useAppStore';
 import { applyDocumentLanguage } from '@/lib/i18n';
+import { seedTestSampleWorkspace } from './testFixtures';
 
 describe('Phase F0 Foundation', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await seedTestSampleWorkspace();
     window.location.hash = '#/';
     applyDocumentLanguage('en');
     useAppStore.setState({

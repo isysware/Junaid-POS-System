@@ -35,7 +35,7 @@ export function formatLocalDateTime(tz: string, date: Date = new Date()): string
   }
 }
 
-export function getLocalIsoDate(tz: string, date: Date = new Date()): string {
+export function getLocalIsoDate(tz?: string, date: Date = new Date()): string {
   const safeTz = resolveTimezone(tz);
   try {
     return new Intl.DateTimeFormat('en-CA', {

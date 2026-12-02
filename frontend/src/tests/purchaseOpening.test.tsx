@@ -10,6 +10,7 @@ import { createRequestId } from '@/lib/utils';
 import { prepareInvoicePrintData, toMinorUnits } from '@shared/index';
 import { buildCashMemoHtml, getCashMemoLabels } from '@/lib/cashMemo';
 import i18n from '@/lib/i18n';
+import { seedTestSampleWorkspace } from './testFixtures';
 
 async function loginAsOwner(user: ReturnType<typeof userEvent.setup>) {
   const usernameInput = await screen.findByLabelText(/^Username/i);
@@ -22,7 +23,8 @@ async function loginAsOwner(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('Batch F2 — Opening Balances & Purchase Management', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await seedTestSampleWorkspace();
     window.location.hash = '#/';
     applyDocumentLanguage('en');
     useAppStore.setState({

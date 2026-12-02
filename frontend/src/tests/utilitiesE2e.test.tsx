@@ -6,6 +6,7 @@ import {
   getNextCalendarDate,
 } from '@shared/index';
 import { MockErpService } from '@/mocks/mockErpService';
+import { seedTestSampleWorkspace } from './testFixtures';
 
 describe('Batch F7 — Utilities, RBAC, Day End, Backup/Restore & Full E2E Flow', () => {
   let service: MockErpService;
@@ -13,6 +14,7 @@ describe('Batch F7 — Utilities, RBAC, Day End, Backup/Restore & Full E2E Flow'
   beforeEach(async () => {
     window.localStorage.clear();
     window.sessionStorage.clear();
+    await seedTestSampleWorkspace();
     service = new MockErpService();
     await service.getBootstrapState();
     const loginRes = await service.login({ username: 'owner', password: 'demo123' });

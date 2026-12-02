@@ -116,7 +116,7 @@ export function ProductsPage() {
     const maxNum = products.reduce((max, p) => {
       const m = /^BT-(\d+)$/i.exec(p.sku);
       return m ? Math.max(max, Number(m[1])) : max;
-    }, 108);
+    }, 100);
     return `BT-${String(maxNum + 1).padStart(3, '0')}`;
   }, [editing, products]);
 

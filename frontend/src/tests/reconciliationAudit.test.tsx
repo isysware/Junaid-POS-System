@@ -11,15 +11,15 @@ import {
 import { erpService } from '@/services/erpService';
 import {
   clearMemoryDemoFallback,
-  createInitialDemoWorkspace,
   migrateWorkspaceRecord,
 } from '@/mocks/demoDb';
+import { createSampleTestWorkspaceRecord, seedTestSampleWorkspace } from './testFixtures';
 import { createRequestId } from '@/lib/utils';
 import { ContactLedgersReportPage } from '@/features/reports/ContactLedgersReportPage';
 import { BalancesReportPage } from '@/features/reports/BalancesReportPage';
 
 async function loginAsOwnerCleanSlate() {
-  clearMemoryDemoFallback();
+  await seedTestSampleWorkspace();
   const loginRes = await erpService.login(
     { username: 'owner', password: 'demo123' },
     { requestId: createRequestId() },
@@ -615,7 +615,7 @@ describe('Independent Accounting Reconciliation & Dual-Role Party Acceptance Aud
     }
 
     // Legacy privilege migration: only users holding 'partyPay' migrate to ['partyReceipt', 'partyPayment']
-    const legacyWorkspace = createInitialDemoWorkspace();
+    const legacyWorkspace = createSampleTestWorkspaceRecord();
     legacyWorkspace.schemaVersion = 5;
     legacyWorkspace.users.push(
       {

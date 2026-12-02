@@ -6,6 +6,7 @@ import { useAppStore } from '@/store/useAppStore';
 import { applyDocumentLanguage } from '@/lib/i18n';
 import { erpService } from '@/services/erpService';
 import { createRequestId } from '@/lib/utils';
+import { seedTestSampleWorkspace } from './testFixtures';
 
 async function loginAsOwner(user: ReturnType<typeof userEvent.setup>) {
   const usernameInput = await screen.findByLabelText(/^Username/i);
@@ -18,7 +19,8 @@ async function loginAsOwner(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('Batch F1 — Master Accounts', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await seedTestSampleWorkspace();
     window.location.hash = '#/';
     applyDocumentLanguage('en');
     useAppStore.setState({

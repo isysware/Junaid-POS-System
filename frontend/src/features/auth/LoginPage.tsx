@@ -16,6 +16,8 @@ export function LoginPage() {
   const login = useAppStore((s) => s.login);
   const [showPassword, setShowPassword] = React.useState(false);
   const [authError, setAuthError] = React.useState('');
+  const metaEnv = (import.meta as { env?: { DEV?: boolean; MODE?: string } }).env;
+  const allowTempDevHint = Boolean(metaEnv?.DEV || metaEnv?.MODE === 'test');
 
   const {
     register,
@@ -25,7 +27,7 @@ export function LoginPage() {
   } = useForm<LoginInput>({
     resolver: zodResolver(loginSchema),
     defaultValues: {
-      username: 'owner',
+      username: allowTempDevHint ? 'owner' : '',
       password: '',
     },
   });
@@ -66,93 +68,85 @@ export function LoginPage() {
           </div>
 
           <form onSubmit={handleSubmit(onSubmit)} className="grid gap-3.5" noValidate>
-          <FormField
-            label={t('login.username')}
-            htmlFor="login-username"
-            required
-            error={errors.username?.message ? t(errors.username.message) : undefined}
-          >
-            <Input
-              id="login-username"
-              type="text"
-              forceLtr
-              autoComplete="username"
-              {...register('username')}
-              className="min-h-[43px]"
-            />
-          </FormField>
-
-          <FormField
-            label={t('login.password')}
-            htmlFor="login-password"
-            required
-            error={errors.password?.message ? t(errors.password.message) : undefined}
-          >
-            <Input
-              id="login-password"
-              type={showPassword ? 'text' : 'password'}
-              forceLtr
-              autoComplete="current-password"
-              {...register('password')}
-              className="min-h-[43px]"
-            />
-          </FormField>
-
-          <div className="flex items-center justify-between gap-3">
-            <label className="inline-flex cursor-pointer items-center gap-2 text-[12.5px] text-ink">
-              <input
-                type="checkbox"
-                checked={showPassword}
-                onChange={(e) => setShowPassword(e.target.checked)}
-                className="h-4 w-4 accent-brand"
+            <FormField
+              label={t('login.username')}
+              htmlFor="login-username"
+              required
+              error={errors.username?.message ? t(errors.username.message) : undefined}
+            >
+              <Input
+                id="login-username"
+                type="text"
+                forceLtr
+                autoComplete="username"
+                {...register('username')}
+                className="min-h-[43px]"
               />
-              <span>{t('login.showPassword')}</span>
-            </label>
-            <span className="text-[12px] text-muted">{t('login.singleWorkspace')}</span>
-          </div>
+            </FormField>
 
-          {authError ? (
-            <div role="alert" className="text-[12px] font-medium text-danger">
-              {authError}
+            <FormField
+              label={t('login.password')}
+              htmlFor="login-password"
+              required
+              error={errors.password?.message ? t(errors.password.message) : undefined}
+            >
+              <Input
+                id="login-password"
+                type={showPassword ? 'text' : 'password'}
+                forceLtr
+                autoComplete="current-password"
+                {...register('password')}
+                className="min-h-[43px]"
+              />
+            </FormField>
+
+            <div className="flex items-center justify-between gap-3">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-[12.5px] text-ink">
+                <input
+                  type="checkbox"
+                  checked={showPassword}
+                  onChange={(e) => setShowPassword(e.target.checked)}
+                  className="h-4 w-4 accent-brand"
+                />
+                <span>{t('login.showPassword')}</span>
+              </label>
+              <span className="text-[12px] text-muted">{t('login.singleWorkspace')}</span>
             </div>
+
+            {authError ? (
+              <div role="alert" className="text-[12px] font-medium text-danger">
+                {authError}
+              </div>
+            ) : null}
+
+            <Button
+              type="submit"
+              variant="primary"
+              size="lg"
+              disabled={isSubmitting}
+              className="mt-1 w-full"
+            >
+              {isSubmitting ? t('login.signingIn') : t('login.logIn')}
+            </Button>
+
+                {allowTempDevHint ? (
+                  <div className="mt-1 rounded-[7px] border border-line bg-canvas p-3 text-[12px] leading-relaxed text-muted">
+                    <div className="font-medium text-ink">{t('login.demoHintTitle')}</div>
+                    <div className="mt-1 flex flex-col gap-1">
+                      <button
+                        type="button"
+                        onClick={() => fillDemoUser('owner')}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded px-1.5 py-0.5 text-start hover:bg-brand-soft"
+                      >
+                        <b dir="ltr" className="font-sans text-[#892426]">
+                          {t('login.demoOwnerCredentials')}
+                        </b>
+                        <span>{t('login.demoOwnerDesc')}</span>
+                      </button>
+                    </div>
+                  </div>
           ) : null}
-
-          <Button
-            type="submit"
-            variant="primary"
-            size="lg"
-            disabled={isSubmitting}
-            className="mt-1 w-full"
-          >
-            {isSubmitting ? t('login.signingIn') : t('login.logIn')}
-          </Button>
-
-          <div className="mt-1 rounded-[7px] border border-line bg-canvas p-3 text-[12px] leading-relaxed text-muted">
-            <div className="font-medium text-ink">{t('login.demoHintTitle')}</div>
-            <div className="mt-1 flex flex-col gap-1">
-              <button
-                type="button"
-                onClick={() => fillDemoUser('owner')}
-                className="flex flex-wrap items-center justify-between gap-2 rounded px-1.5 py-0.5 text-start hover:bg-brand-soft"
-              >
-                <b dir="ltr" className="font-sans text-[#892426]">
-                  {t('login.demoOwnerCredentials')}
-                </b>
-                <span>{t('login.demoOwnerDesc')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => fillDemoUser('cashier')}
-                className="flex flex-wrap items-center justify-between gap-2 rounded px-1.5 py-0.5 text-start hover:bg-brand-soft"
-              >
-                <b dir="ltr" className="font-sans text-[#892426]">
-                  {t('login.demoCashierCredentials')}
-                </b>
-                <span>{t('login.demoCashierDesc')}</span>
-              </button>
-            </div>
-          </div>
-        </form>
+          </form>
         </div>
       </main>
 

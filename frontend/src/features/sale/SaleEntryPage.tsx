@@ -23,6 +23,7 @@ import {
   type TradeDocument,
 } from '@shared/index';
 import { erpService } from '@/services/erpService';
+import { getLocalIsoDate } from '@/lib/date';
 import { createRequestId } from '@/lib/utils';
 import { useAppStore } from '@/store/useAppStore';
 import { PageHeader } from '@/components/common/PageHeader';
@@ -64,7 +65,9 @@ function safeDecimal(val: string, fallback = '0'): Decimal {
 export function SaleEntryPage({ mode }: SaleEntryPageProps) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
-  const businessDate = useAppStore((s) => s.settings?.businessDate ?? '2026-04-06');
+  const businessDate = useAppStore(
+    (s) => s.settings?.businessDate ?? getLocalIsoDate(s.settings?.timezone),
+  );
   const unitSettings = useAppStore((s) => s.unitSettings);
   const showToast = useAppStore((s) => s.showToast);
   const setUnsavedDraft = useAppStore((s) => s.setUnsavedDraft);

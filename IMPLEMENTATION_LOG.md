@@ -412,3 +412,36 @@
 - `npm.cmd run build`: passed (`@isysware/shared tsc --noEmit` + `@isysware/frontend tsc -b && vite build`, `1911` modules, exit `0`).
 - `npm.cmd test`: passed (**14 / 14** test files, **55 / 55** tests passing, exit `0`).
 - Live Playwright Edge QA (`verify_final_qa_browser.mjs` against `http://localhost:5173/` at `1366×768`): verified all **67 / 67** English routes + **67 / 67** Urdu RTL routes (`enFailures: []`, `urFailures: []`, `hasReturnDate: true`, `hasPurchaseDateLeak: false`, `hasDupInCb: false`, `persistedDir: "rtl"`, `consoleErrors: []`, `pageErrors: []`).
+
+---
+
+## Batch B0.2 — Permanent Mock Business Data Removal & Clean Frontend Initialization (2026-12-02)
+- **Pre-Cleanup Recoverable Backup:** Exported pre-cleanup snapshot to `Backups/pre_b02_demo_workspace_backup.json` (`29,497` bytes, verified readable with `format: "isysware-demo-backup-v1"`, `schemaVersion: 6`, SHA-256 checksum, and all sample records intact) and verified git exclusion via `.gitignore` (`Backups/`).
+- **Removed Runtime Mock Data & Auto-Seeding:**
+  - Cleared `Sample Bartan House` / `نمونہ برتن ہاؤس`, invented company profile fields, `C-001`–`C-003`, `EMP-001` Bilal, `BT-101`–`BT-108`, `OPEN-001`, `PUR-0001` (`KMT-8821`), 6 FIFO layers, linked journals/movements/settlements, and `usr_cashier_demo` from `frontend/src/mocks/demoDb.ts`.
+  - `createInitialDemoWorkspace()` initializes strictly `businessName: 'iSysware Trading ERP'`, `DEFAULT_COA` (`31` accounts at `balancePaisa: 0`), empty business arrays, zeroed sequence counters, and minimal temporary dev owner record.
+  - Updated `migrateWorkspaceRecord` missing-array fallbacks to `[]` and removed sample-restoration wording in `frontend/src/locales/en.json` and `frontend/src/locales/ur.json` (`Reset Workspace to Empty State`).
+  - Removed sample `cashier / demo123` login preset from `frontend/src/features/auth/LoginPage.tsx` and gated the temporary local dev owner hint behind `allowTempDevHint` (`DEV || MODE === 'test'`).
+  - Parameterized `getLocalIsoDate(tz?)` in `frontend/src/lib/date.ts` and replaced hardcoded `'2026-04-06'` fallbacks across 7 feature pages (`OpeningBalancesPage`, `PaymentsPage`, `PurchaseHistoryPage`, `StockEventsPage`, `StockPurchasePage`, `SaleEntryPage`, `SaleHistoryPage`).
+- **Test Fixture Isolation & Cleanup Tests:**
+  - Created `frontend/src/tests/testFixtures.ts` containing `createSampleTestWorkspaceRecord()` and `seedTestSampleWorkspace()` strictly inside `frontend/src/tests/` and updated existing regression suites to seed explicitly inside test lifecycle hooks.
+  - Added `frontend/src/tests/mockDataCleanup.test.tsx` (3 tests) proving zero-data initialization, `DEFAULT_COA` balance=0 reconciliation across TB/P&L/BS, cashier rejection, persistence across restart/migration, clean `mode: 'all'` reset, and empty-state EN/UR rendering across 13 screens.
+- **Verification Results (Post-Final Edit):**
+  - `node ".../scratch/audit_i18n.cjs"`: `MISSING_EN: []`, `MISSING_UR: []`.
+  - `npm.cmd run lint`: passed (`eslint .`, exit `0`).
+  - `npm.cmd run build`: passed (`@isysware/shared tsc --noEmit` + `@isysware/frontend tsc -b && vite build`, `1911` modules built in `11.88s`, exit `0`).
+  - `npm.cmd test`: passed (**15 / 15** test files, **58 / 58** tests passing in `78.58s`, exit `0`).
+  - Live Edge clean-init check (`verify_clean_init_browser.mjs` against `http://localhost:5173/`): verified `loginHasCashierHint: false`, `homeH1: "iSysware Trading ERP"`, `67 / 67` EN routes, `67 / 67` UR routes, reload persistence (`persistedCusVisible: true`), clean reset (`resetClearedReal: true`, `resetStillHasSample: false`), and zero console/page errors.
+### Final Browser Workspace Cleanup Addendum (`2026-12-02`)
+- **Reset & SKU Preview Defect Fixes:**
+  - `frontend/src/mocks/mockErpService.ts`: Fixed `resetDemoWorkspace` so `mode === 'all'` clears legacy/sample company branding (`Sample Bartan House` -> `iSysware Trading ERP`), non-owner users, active & inactive business records, and sequence counters (`skuSeq: 100`), preserving only UI language/timezone/print preferences (while keeping `record.settings`/`users`/masters strictly in `mode === 'transactions'`).
+  - `frontend/src/features/master/ProductsPage.tsx`: Fixed hardcoded initial reduce accumulator `108` -> `100` so empty product catalogs preview `BT-101` instead of `BT-109`.
+  - `frontend/src/locales/en.json` & `ur.json`: Updated `utilities.confirmFullResetDesc` to match full reset behavior.
+- **Post-Fix Verification (Exit `0`):**
+  - `node ".../scratch/audit_i18n.cjs"`: `MISSING_EN: []`, `MISSING_UR: []`.
+  - `npm.cmd run lint`: Exit `0`.
+  - `npm.cmd run build`: Exit `0` (`1911` modules built in `13.89s`).
+  - `npm.cmd test`: **15 / 15 test files passed, 59 / 59 tests passed** (`78.50s`), including new full-reset & `BT-101` test in `frontend/src/tests/mockDataCleanup.test.tsx`.
+  - Live headless Edge verification (`verify_clean_init_browser.mjs` against `http://localhost:5173/`): confirmed `initialProductSku: "BT-101"`, `homeH1AfterReset: "iSysware Trading ERP"`, `companyNameAfterReset: "iSysware Trading ERP"`, `resetProductSku: "BT-101"`, `67 / 67` EN & `67 / 67` UR routes clean, `0` console/page errors.
+  - Chrome DevTools inspection attempt against owner Chrome (`http://localhost:5173`) returned `DevToolsActivePort` missing (`ENOENT`); owner-side browser reload/reset or DevTools IndexedDB clear instructions updated in `MOCK_DATA_CLEANUP_REPORT.md`.
+

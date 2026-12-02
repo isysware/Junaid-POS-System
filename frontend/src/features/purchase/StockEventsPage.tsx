@@ -10,6 +10,7 @@ import {
   type ProductStockSummary,
 } from '@shared/index';
 import { erpService } from '@/services/erpService';
+import { getLocalIsoDate } from '@/lib/date';
 import { createRequestId } from '@/lib/utils';
 import { useAppStore } from '@/store/useAppStore';
 import { PageHeader } from '@/components/common/PageHeader';
@@ -24,7 +25,9 @@ import { Badge } from '@/components/ui/badge';
 
 export function StockEventsPage() {
   const { t, i18n } = useTranslation();
-  const businessDate = useAppStore((s) => s.settings?.businessDate ?? '2026-04-06');
+  const businessDate = useAppStore(
+    (s) => s.settings?.businessDate ?? getLocalIsoDate(s.settings?.timezone),
+  );
   const showToast = useAppStore((s) => s.showToast);
   const isUrdu = i18n.language === 'ur';
 

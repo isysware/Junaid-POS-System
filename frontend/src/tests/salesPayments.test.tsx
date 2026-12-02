@@ -8,6 +8,7 @@ import { applyDocumentLanguage } from '@/lib/i18n';
 import { erpService } from '@/services/erpService';
 import { createRequestId } from '@/lib/utils';
 import { toMinorUnits } from '@shared/index';
+import { seedTestSampleWorkspace } from './testFixtures';
 
 async function loginAsOwner(user: ReturnType<typeof userEvent.setup>) {
   const usernameInput = await screen.findByLabelText(/^Username/i);
@@ -20,7 +21,8 @@ async function loginAsOwner(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('Combined Batch F3 + F4 — Sales, Returns & Payments', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
+    await seedTestSampleWorkspace();
     window.location.hash = '#/';
     applyDocumentLanguage('en');
     useAppStore.setState({

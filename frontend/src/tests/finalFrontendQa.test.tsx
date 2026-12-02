@@ -19,6 +19,7 @@ import enLocale from '@/locales/en.json';
 import urLocale from '@/locales/ur.json';
 import { erpService } from '@/services/erpService';
 import { clearMemoryDemoFallback } from '@/mocks/demoDb';
+import { seedTestSampleWorkspace } from './testFixtures';
 import { createRequestId } from '@/lib/utils';
 import { buildCashMemoHtml, getCashMemoLabels, getCashMemoSummaryRows } from '@/lib/cashMemo';
 import { exportReportCsv, exportReportXlsx, type ReportExportPayload } from '@/lib/reportExport';
@@ -31,7 +32,7 @@ import { StockReturnPage } from '@/features/purchase/StockReturnPage';
 import { useAppStore } from '@/store/useAppStore';
 
 async function setupCleanOwnerWorkspace() {
-  clearMemoryDemoFallback();
+  await seedTestSampleWorkspace();
   const loginRes = await erpService.login(
     { username: 'owner', password: 'demo123' },
     { requestId: createRequestId() },
