@@ -5,16 +5,19 @@ node_modules/
 dist/
 build/
 *.tsbuildinfo
+.vite/
+.vite-temp/
 
 # Local environment & config
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 
 # Runtime databases, backups, logs, exports (never commit)
 *.sqlite
 *.sqlite3
 *.db
+*.db-journal
 *.db-wal
 *.db-shm
 Database/

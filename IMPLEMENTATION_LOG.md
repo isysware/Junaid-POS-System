@@ -445,3 +445,24 @@
   - Live headless Edge verification (`verify_clean_init_browser.mjs` against `http://localhost:5173/`): confirmed `initialProductSku: "BT-101"`, `homeH1AfterReset: "iSysware Trading ERP"`, `companyNameAfterReset: "iSysware Trading ERP"`, `resetProductSku: "BT-101"`, `67 / 67` EN & `67 / 67` UR routes clean, `0` console/page errors.
   - Chrome DevTools inspection attempt against owner Chrome (`http://localhost:5173`) returned `DevToolsActivePort` missing (`ENOENT`); owner-side browser reload/reset or DevTools IndexedDB clear instructions updated in `MOCK_DATA_CLEANUP_REPORT.md`.
 
+
+---
+
+## Batch B1 — Backend Foundation, Authentication, Security & Architecture (2026-12-02)
+
+### Workspace Alignment & Database Safety
+- Aligned the canonical frontend (`frontend/`), shared (`shared/`), HTML reference (`Pos System/`), and foundation docs from `C:\Users\u ser\Downloads\Junaid POS System\Junaid POS System` into `E:\Projects\Crockery Store\` alongside `backend/`, preserving the original Downloads directory and `backend/.git` history/remotes completely untouched.
+- Created recoverable local backup `Backups/pre_b1_backup_20261202/` including a verified `VACUUM INTO` SQLite snapshot (`erp_pre_b1.db`, `PRAGMA integrity_check = ok`) and full backend source/config/legacy migration archive.
+- Installed `zod@^3.24.1` in `backend/` and pinned `backend/tsconfig.json` & `backend/jest.config.js` to resolve `zod` and `decimal.js` uniformly across `backend/src` and `../shared/src`.
+- Corrected Prisma SQLite migration history: replaced stale PostgreSQL `migration_lock.toml` / `SERIAL` DDL with clean SQLite migration `backend/prisma/migrations/20261202141351_b1_foundation/migration.sql` (including SQLite partial unique index `User_single_protected_owner_idx` and `AuditLog` append-only triggers).
+
+### Implemented Scope (`backend/src/`)
+- **Prisma Schema & SQLite Layer (`schema.prisma`, `lib/prisma.ts`, `config/env.ts`):** Added `WorkspaceConfig`, `User`, `UserPermission`, `AuthSession`, `AuditLog`, `IdempotencyRecord`, `SequenceCounter`, and `SystemMetadata`; enforced `WAL`, `synchronous = FULL`, `foreign_keys = ON`, `busy_timeout = 5000`; initialized neutral system config (`iSysware Trading ERP`, `isOwnerInitialized: false`) with zero mock business records.
+- **Common Security, Precision & Transactions (`common/`):** Implemented `node:crypto` `scrypt` password hashing + `timingSafeEqual` + dummy-hash timing defense; explicit `HS256` JWT issuance/verification; recursive audit/log secret redaction; Zod request validation middleware; shared `@isysware/shared` `Decimal.js`/paisa/FIFO/unit helpers + `assertSafePaisa` + `assertBalancedJournalLines`; serialized `runInTransaction`, `executeIdempotentCommand`, `allocateNextSequence`, and `assertOpenBusinessDate`.
+- **Auth, RBAC, Audit & System Modules (`modules/`):** Implemented `GET/POST /api/auth/*` (`setup-status`, `setup-owner`, rate-limited `login`, `me`, `logout`, `check-route`), owner-only `GET/POST/PUT /api/users` & `PUT /api/users/:id/privileges` & `GET /api/permissions/catalog`, owner-only read-only `GET /api/audit`, and `GET /api/system/bootstrap` / `GET /api/system/settings` / `PUT /api/system/language` / `PUT /api/system/company`, plus live `/health` & `/api/health`.
+
+### Verification Summary
+- **Backend (`backend/`):** `npm.cmd run typecheck` (`0`), `npm.cmd run lint` (`0`), `npm.cmd run build` (`0`), `npx.cmd prisma validate` (`0`), `npx.cmd prisma migrate status` (`0`), `npm.cmd test` (**9 / 9 test suites, 31 / 31 tests passed** against isolated `os.tmpdir()` SQLite databases), and production `dist/backend/src/server.js` smoke check (`200` on `/api/health`, `/api/system/bootstrap`, `/docs/`, `PRAGMA integrity_check = ok`, `0` mock business rows).
+- **Shared + Frontend (`E:\Projects\Crockery Store`):** `npm.cmd ci` (`0`), `npm.cmd run typecheck` (`0`), `npm.cmd run lint` (`0`), `npm.cmd run build` (`0`, `1911` modules), `npm.cmd test` (**15 / 15 files, 59 / 59 tests passed**).
+- **Documentation Added/Updated:** [BACKEND_ARCHITECTURE.md](file:///e:/Projects/Crockery%20Store/BACKEND_ARCHITECTURE.md), [B1_BACKEND_QA_REPORT.md](file:///e:/Projects/Crockery%20Store/B1_BACKEND_QA_REPORT.md), [MOCK_DATA_REMOVAL_TRACKER.md](file:///e:/Projects/Crockery%20Store/MOCK_DATA_REMOVAL_TRACKER.md), [backend/README.md](file:///e:/Projects/Crockery%20Store/backend/README.md), and [README.md](file:///e:/Projects/Crockery%20Store/README.md).
+- **Next Batch (Awaiting Owner Authorization):** **Prompt 02 — D1** (Complete ERP SQLite schema, 31 default Chart of Accounts at `0` balance, and domain repositories).

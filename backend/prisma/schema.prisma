@@ -1,0 +1,118 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model WorkspaceConfig {
+  id                 String   @id @default("ws_default")
+  schemaVersion      Int      @default(1)
+  businessName       String   @default("iSysware Trading ERP")
+  businessNameUr     String   @default("")
+  address            String   @default("")
+  addressUr          String   @default("")
+  phone              String   @default("")
+  email              String   @default("")
+  logoDataUrl        String   @default("")
+  language           String   @default("en")
+  timezone           String   @default("Asia/Karachi")
+  printWidthMm       Int      @default(80)
+  currencyCode       String   @default("PKR")
+  businessDate       String
+  isOwnerInitialized Boolean  @default(false)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+}
+
+model User {
+  id               String           @id @default(cuid())
+  username         String           @unique
+  displayName      String
+  passwordHash     String
+  isProtectedOwner Boolean          @default(false)
+  active           Boolean          @default(true)
+  linkedEmployeeId String?
+  tokenVersion     Int              @default(1)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  permissions      UserPermission[]
+  sessions         AuthSession[]
+  auditLogs        AuditLog[]
+}
+
+model UserPermission {
+  id        String   @id @default(cuid())
+  userId    String
+  routeId   String
+  grantedBy String?
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, routeId])
+  @@index([userId])
+}
+
+model AuthSession {
+  id           String    @id @default(cuid())
+  userId       String
+  tokenVersion Int
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  revokeReason String?
+  createdAt    DateTime  @default(now())
+  lastSeenAt   DateTime  @default(now())
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+}
+
+model AuditLog {
+  id               String   @id @default(cuid())
+  actorUserId      String?
+  actorUsername    String
+  actorDisplayName String
+  action           String
+  entityType       String
+  entityId         String?
+  outcome          String
+  metadataJson     String?
+  beforeJson       String?
+  afterJson        String?
+  ipAddress        String?
+  requestId        String?
+  createdAt        DateTime @default(now())
+  actor            User?    @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([actorUserId, createdAt])
+  @@index([entityType, entityId])
+  @@index([action, outcome])
+}
+
+model IdempotencyRecord {
+  requestId    String   @id
+  actorUserId  String?
+  operation    String
+  payloadHash  String
+  statusCode   Int
+  responseJson String
+  createdAt    DateTime @default(now())
+
+  @@index([operation, createdAt])
+}
+
+model SequenceCounter {
+  key          String   @id
+  currentValue Int      @default(0)
+  updatedAt    DateTime @updatedAt
+}
+
+model SystemMetadata {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}

@@ -1,0 +1,95 @@
+import cors from 'cors';
+import express, { Express } from 'express';
+import helmet from 'helmet';
+import path from 'path';
+import pinoHttp from 'pino-http';
+import swaggerJsdoc from 'swagger-jsdoc';
+import swaggerUi from 'swagger-ui-express';
+import { env } from './config/env';
+import { logger } from './lib/logger';
+import { errorHandler } from './middleware/errorHandler';
+import { notFound } from './middleware/notFound';
+import { auditRouter } from './modules/audit/audit.routes';
+import { createAuthRouter } from './modules/auth/auth.routes';
+import { healthRouter } from './modules/health/health.routes';
+import { permissionsRouter } from './modules/permissions/permissions.routes';
+import { systemRouter } from './modules/system/system.routes';
+import { usersRouter } from './modules/users/users.routes';
+import { rootRouter } from './route/root.routes';
+
+const swaggerSpec = swaggerJsdoc({
+  definition: {
+    openapi: '3.0.0',
+    info: {
+      title: 'Junaid POS / iSysware ERP Backend API',
+      version: '1.0.0',
+      description: 'Offline Desktop ERP Backend API (B1 Foundation, Auth, RBAC & Audit)',
+    },
+    components: {
+      securitySchemes: {
+        bearerAuth: {
+          type: 'http',
+          scheme: 'bearer',
+          bearerFormat: 'JWT',
+        },
+      },
+    },
+  },
+  apis: [
+    path.resolve(__dirname, 'route', '*.{ts,js}'),
+    path.resolve(__dirname, 'modules', '**', '*.routes.{ts,js}'),
+  ],
+});
+
+const ALLOWED_ORIGIN_PATTERNS = [
+  /^http:\/\/localhost(:\d+)?$/,
+  /^http:\/\/127\.0\.0\.1(:\d+)?$/,
+  /^file:\/\//,
+];
+
+export interface CreateAppOptions {
+  loginRateLimitWindowMs?: number;
+  loginRateLimitMax?: number;
+}
+
+export function createApp(options: CreateAppOptions = {}): Express {
+  const application = express();
+
+  application.use(helmet());
+  application.use(
+    cors({
+      origin(origin, callback) {
+        if (!origin || ALLOWED_ORIGIN_PATTERNS.some((pattern) => pattern.test(origin))) {
+          callback(null, true);
+          return;
+        }
+        callback(new Error('Not allowed by CORS'));
+      },
+    }),
+  );
+  application.use(express.json({ limit: '1mb' }));
+  application.use(pinoHttp({ logger }));
+
+  application.use('/docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+  application.use('/', rootRouter);
+  application.use('/api/health', healthRouter);
+  application.use('/health', healthRouter);
+  application.use('/api/system', systemRouter);
+  application.use(
+    '/api/auth',
+    createAuthRouter({
+      loginRateLimitWindowMs: options.loginRateLimitWindowMs ?? env.LOGIN_RATE_LIMIT_WINDOW_MS,
+      loginRateLimitMax: options.loginRateLimitMax ?? env.LOGIN_RATE_LIMIT_MAX,
+    }),
+  );
+  application.use('/api/users', usersRouter);
+  application.use('/api/permissions', permissionsRouter);
+  application.use('/api/audit', auditRouter);
+
+  application.use(notFound);
+  application.use(errorHandler);
+
+  return application;
+}
+
+export const app = createApp();
