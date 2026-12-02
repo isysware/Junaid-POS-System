@@ -1,0 +1,33 @@
+# Dependencies
+node_modules/
+
+# Build artifacts
+dist/
+build/
+*.tsbuildinfo
+
+# Local environment & config
+.env
+.env.local
+.env.*.local
+
+# Runtime databases, backups, logs, exports (never commit)
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+Database/
+Backups/
+Exports/
+Logs/
+
+# Test & coverage outputs
+coverage/
+playwright-report/
+test-results/
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+*.log

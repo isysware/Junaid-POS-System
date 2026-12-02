@@ -1,0 +1,17 @@
+{
+  "name": "junaid-pos-system",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Junaid POS System / iSysware Offline Trading ERP",
+  "workspaces": [
+    "shared",
+    "frontend"
+  ],
+  "scripts": {
+    "dev": "npm --workspace=frontend run dev",
+    "build": "npm --workspace=shared run typecheck && npm --workspace=frontend run build",
+    "typecheck": "npm --workspace=shared run typecheck && npm --workspace=frontend run typecheck",
+    "lint": "npm --workspace=frontend run lint",
+    "test": "npm --workspace=frontend run test"
+  }
+}

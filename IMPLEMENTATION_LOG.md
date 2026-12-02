@@ -1,0 +1,414 @@
+# Implementation Log — Junaid POS System / iSysware Trading ERP
+
+## Batch F0 — Frontend Foundation (2026-11-28)
+
+### Reference & Environment Inspection
+- Approved reference detected: `Pos System/Offline_ERP_Interactive_Prototype_v34.html` (1006 lines; contains V34 browser backup archive block; HTML `<title>` still reads V21 as noted in `PRD.md`; preserved unchanged).
+- `Junaid_POS_Master_Project_Blueprint.pdf`: not present in workspace or parent directory.
+- Font availability on host Windows environment:
+  - `Inter` (`Inter 18pt`, `Inter 24pt`, `Inter 28pt`) detected locally in user fonts and bundled locally via `@fontsource/inter` (SIL OFL 1.1).
+  - `Jameel Noori Nastaleeq` is **not** installed on this Windows machine and no licensed font binary is bundled in the repository. CSS declares `Jameel Noori Nastaleeq` / `Jameel Noori Nastaleeq Kasheeda` without substituting Noto Naskh Arabic, and runtime font detection in `Language & Settings` and `About Us` explicitly flags its absence.
+
+### Implemented Scope
+- Root npm workspace (`package.json`, `.gitignore`) and `@isysware/shared` (`shared/src/`):
+  - Domain types, V34 route registry (`65` routes across `8` sidebar groups + `Home` + `Sale History`), `HOME_SHORTCUTS` (`11` circular shortcuts), `isRouteAllowed` RBAC helper, Decimal.js precision helpers (`roundMoney`, `toMinorUnits`, `fromMinorUnits`, `formatMoney`, `formatPkr`, `qtyRound`, `normalizePakistaniPhone`), Zod validation schemas (`loginSchema`, `languageSettingsSchema`, `companyProfileSchema`), and typed `IErpService` contract ready for future Electron IPC integration (`window.electronErp`).
+- `@isysware/frontend` (`frontend/`):
+  - React 18 + Vite 7 + TypeScript (strict) + Tailwind CSS + shadcn/ui-aligned primitives (`Button`, `Input`, `Label`, `Select`, `Badge`, `Dialog`, `SearchCombobox`) + Lucide React icons + Zustand (`useAppStore`) + React Hook Form + Zod + React Router (`HashRouter`) + `i18next` / `react-i18next` (`en.json`, `ur.json`) + `dayjs` (UTC/timezone).
+  - Reusable workspace components: `PageHeader`, `Panel`, `FormField`, `DataTable`, `EditableGrid`, `DateRangeFilter`, `ConfirmDialog`, `WorkspaceBrand` (unframed logo preservation), `ToastBanner`, `RouteIcon`.
+  - Mock service layer (`MockErpService` + IndexedDB persistence `isysware_erp_demo_v1` with serialized write queue, idempotency request tracking, and `sessionStorage` auth session).
+  - Screens implemented in F0:
+    - `LoginPage` (`/login`) with configurable unframed company logo, show-password toggle, `owner / demo123` (protected administrator) and `cashier / demo123` (limited demo user), respecting saved language/direction before login renders.
+    - `AppShell` with collapsible desktop sidebar (`240px` / `68px`), mobile drawer, top bar (breadcrumb, business date, local clock, `DEMO MODE` tag, active user, business name, `Log out`), and permission-aware navigation/route guard.
+    - `HomePage` (`/`) with centered business identity and 11 clickable circular shortcuts.
+    - `CompanyProfilePage` (`/master/company`) with unframed logo uploader/removal and English/Urdu business details.
+    - `LanguageSettingsPage` (`/master/language`) with persistent `en-PK` (LTR) / `ur-PK` (RTL) toggle, IANA timezone selector (`Asia/Karachi` default), live clock preview, and runtime local font availability check.
+    - `AboutPage` (`/utilities/about`) and `PendingRoutePage` for all remaining Batches F1–F7 routes.
+
+### Verification Summary
+- `npm.cmd run typecheck`: passed (`shared` and `frontend` strict TS).
+- `npm.cmd run lint`: passed (ESLint 0 errors, 0 warnings).
+- `npm.cmd test`: passed (`2` test files, `7` tests passing via Vitest + Testing Library).
+- `npm.cmd run build`: passed (`tsc -b && vite build`).
+- Live browser verification via headless Microsoft Edge (`playwright-core`) against `http://localhost:5173/`:
+  - Verified `0` console errors and `0` page errors.
+  - Verified all `65` routes render cleanly with `0` horizontal overflow (`scrollWidth <= clientWidth`).
+  - Verified English LTR (`1366×768`) and Urdu RTL (`1366×768`, `1920×1080`), sidebar collapse/expand, Company Profile persistence, Language & Settings persistence across reload and pre-login rendering, and limited-user (`cashier`) privilege filtering (`4` of `11` shortcuts and `3` of `8` groups).
+
+### Next Batch
+- Completed below in **Batch F1**.
+
+---
+
+## Batch F1 — Master Accounts (2026-11-28)
+
+### Implemented Scope
+- **Shared Domain, Units & Contracts (`shared/src/`):**
+  - Added canonical `Contact`, `Employee`, `UnitSettings`, `Product`, `BulkImportRowInput`, and `BulkImportResult` types (`shared/src/types/domain.ts`).
+  - Added 6 measurement categories and 36 units (`Weight`, `Length`, `Count`, `Packaging`, `Volume`, `Area`), aliases, and bulk-import sample definitions (`shared/src/constants/units.ts`).
+  - Added pure Decimal.js unit conversion and validation functions (`shared/src/calculations/units.ts`) enforcing max 3 decimals for measured units, whole numbers for counts/packages, product-specific packaging ratios, and formula-injection sanitization.
+  - Added Zod schemas (`shared/src/schemas/master.ts`) and extended `IErpService` (`shared/src/contracts/erpService.ts`).
+- **Mock Persistence (`frontend/src/mocks/`):**
+  - Upgraded IndexedDB workspace schema to `v2` (`demoDb.ts`) with automatic migration from `v1` and V34 demo master seeds (3 contacts, 1 employee, 8 products `BT-101`..`BT-108`).
+  - Implemented `MockErpService` Master Accounts operations with Pakistani phone normalization, explicit dual-role Party confirmation, auto code/SKU generation, unique barcode validation, immutable stock units on edit, deactivated vs referenced deletion protection, and atomic idempotent bulk import.
+- **Master Accounts UI (`frontend/src/features/master/` & `components/common/`):**
+  - `ContactsPage.tsx` powering `/master/customers`, `/master/suppliers`, and `/master/parties` with dual-role confirmation modal, ledger navigation, activate/deactivate, and unreferenced delete.
+  - `EmployeesPage.tsx` (`/master/employees`) with auto `EMP-` codes, unframed photo upload, agreed salary, and directory filters.
+  - `UnitsPage.tsx` (`/master/units`) with `All units` / `Selected units only` mode and 6 category cards.
+  - `ProductsPage.tsx` (`/master/products`) with auto `BT-` SKU, live `JsBarcode` Code 128 SVG preview & print modal, scanning-ready search, package-size configuration for single-count items, unframed product image upload, and category/unit/status filters.
+  - `BulkImportDialog.tsx` + `spreadsheet.ts` using `ExcelJS` (with `.xlsx` Stock Unit data-validation dropdowns) and `PapaParse` (UTF-8 BOM `.csv`), enforcing formula rejection, unit compatibility, precision checks, preview, and atomic import.
+  - Preserved and verified `CompanyProfilePage.tsx` and `LanguageSettingsPage.tsx`.
+
+### Verification Summary
+- `npm.cmd run typecheck`: passed (`shared` and `frontend`).
+- `npm.cmd run lint`: passed (0 errors/warnings).
+- `npm.cmd test`: passed (`4` files, `15` tests passing including `units.test.ts` U1–U4 vectors and `master.test.tsx` F1 integration tests).
+- `npm.cmd run build`: passed (`tsc -b && vite build`).
+- Live browser verification via headless Edge (`http://localhost:5173/`):
+  - Verified dual-role contact-to-Party upgrade (`Khan Metal Traders` -> `C-003` Party), new contact creation (`Zain Crockery` -> `C-004`), employee creation (`Salman` -> `EMP-002`), units persistence, Code 128 SVG barcode rendering (`29` SVG rects), CSV invalid-unit error detection, valid CSV bulk import (`Brass Bowl` -> `BT-110`), reload persistence, and EN LTR / UR RTL layouts (`1366×768`, `1920×1080`) with `0` console errors and `0` page errors.
+
+### Remaining Blockers / Next Batch
+- Host font gate: `Jameel Noori Nastaleeq` is still not installed on the local Windows machine (flagged in UI and docs).
+- Completed below in **Batch F2**.
+
+---
+
+## Batch F2 — Opening Balances & Purchase Management (2026-11-28)
+
+### Implemented Scope
+- **Shared Accounting, Trade & FIFO Engine (`shared/src/`):**
+  - Added tax-free 24-account Chart of Accounts baseline and protected control account codes (`shared/src/constants/accounts.ts`).
+  - Added pure Decimal/paisa trading, FIFO consumption, Largest Remainder bill discount/charge allocation, and document open-balance helpers (`shared/src/calculations/trading.ts`), plus `formatPaisa` (`shared/src/calculations/decimal.ts`).
+  - Added F2 domain types (`ChartAccount`, `JournalEntry`, `FifoLayer`, `InventoryMovement`, `TradeDocument`, `ReturnEvent`, `SettlementRecord`, `ProductStockSummary`, `AccountWithBalance`), registered `openParty` (`/opening/party`) in `routes.ts`, added Zod schemas (`shared/src/schemas/trading.ts`), and extended `IErpService` (`shared/src/contracts/erpService.ts`).
+- **Mock Persistence (`frontend/src/mocks/` & `lib/spreadsheet.ts`):**
+  - Lazy-loaded `exceljs` dynamically in `spreadsheet.ts` so initial app bundle excludes ExcelJS (~937 kB separate chunk).
+  - Upgraded IndexedDB workspace schema to `DEMO_SCHEMA_VERSION = 3` (`demoDb.ts`) with clean v1/v2 migration and V34 opening + `PUR-0001` seed transactions.
+  - Implemented `MockErpService` methods for contact/party/stock/cash-bank opening balances, FIFO-layered stock purchases (unit conversions, bonus stock, line/bill discounts, freight/charges, partial/full/credit payment), purchase returns (historical cost reversal, variance `6020`, cash/bank refund vs `1110` supplier advance), and financially distinct FOC / Expiry / Breakage movements (`6020`).
+- **Opening & Purchase UI (`frontend/src/features/opening/`, `frontend/src/features/purchase/`):**
+  - `OpeningBalancesPage.tsx` powering `/opening/customer`, `/opening/supplier`, `/opening/party`, `/opening/stock`, and `/opening/cash-bank` with searchable comboboxes and live Opening Balance Register.
+  - `StockPurchasePage.tsx` (`/purchase/new`), `PurchaseDocumentModal.tsx`, `StockReturnPage.tsx` (`/purchase/returns`), `StockEventsPage.tsx` (`/purchase/stock-events`), and `PurchaseHistoryPage.tsx` (`/purchase/history`) wired in `App.tsx` with EN LTR & UR RTL translations.
+
+### Verification Summary
+- `npm.cmd run typecheck`: passed (`tsc -b`, 0 errors).
+- `npm.cmd run lint`: passed (`eslint .`, 0 errors).
+- `npm.cmd test`: passed (`6` files, `24` tests passing including `trading.test.ts` vectors P1/F1/largest-remainder and `purchaseOpening.test.tsx`).
+- `npm.cmd run build`: passed (`tsc -b && vite build`; `index` bundle `846.64 kB`, split `exceljs` chunk `936.98 kB`).
+- Live browser verification via headless Edge (`http://localhost:5173/`):
+  - Verified Customer, Party (dual Dr/Cr), Stock (`OB-0004`), and Cash/Bank (`OB-0005`) opening balances; Stock Purchase (`PUR-0006`) with barcode/SKU entry, bonus qty, item discount, and invoice preview modal; Purchase History filter and Return navigation; Stock Return (`RET-0007`) updating open payable (`Rs. 2,137.50`); FOC In (`STK-0008`) at zero cost; reload persistence; and EN LTR / UR RTL (`1366×768`, `1920×1080`) with `0` horizontal overflow and `0` console/page errors.
+
+### Remaining Blockers / Next Batch
+- Host font gate: `Jameel Noori Nastaleeq` is still not installed on the local Windows machine (flagged in UI and docs).
+- Vite dev server remains running at `http://localhost:5173/`.
+- Next batch: **Combined Batch F3 + F4 — Sales, Returns & Payments**.
+
+---
+
+## Combined Batch F3 + F4 — Sales, Returns & Payments (2026-11-28)
+
+### Implemented Scope
+- **Shared Sales, FIFO Reversal & Settlement Engine (`shared/src/`):**
+  - Extended COA (`shared/src/constants/accounts.ts`) with default leaf expense accounts (`6-001` Shop Rent .. `6-007` Miscellaneous).
+  - Added `getDocumentReturnedLineCostPaisa`, `allocatePaymentOldestFirst`, and `prepareInvoicePrintData` (`shared/src/calculations/trading.ts`), plus `postSaleSchema`, `postSaleReturnSchema`, `paymentBatchRowSchema`, `postPaymentBatchSchema`, `postSalaryAccrualSchema`, and `postPartySetoffSchema` (`shared/src/schemas/trading.ts`).
+  - Extended `IErpService` and domain DTOs (`TradeDocument`, `StaffSalaryAccrual`, `ExpenseRecord`, `SettlementRecord`, `InvoicePrintData`, `ContactSideBalances`, `StaffBalanceSummary`).
+- **Mock Persistence (`frontend/src/mocks/`):**
+  - Upgraded IndexedDB schema to `DEMO_SCHEMA_VERSION = 4` (`demoDb.ts`) with clean migration preserving user data and `salaryAccruals`/`expenses` stores.
+  - Implemented `postSale`, `postSaleReturn`, `postPaymentBatch`, `postSalaryAccrual`, `postPartySetoff`, `listEligibleOpenItems`, `listStaffBalances`, and FIFO cost-reversal / variance `6020` / oldest-first allocation logic in `mockErpService.ts`.
+- **Sales, Returns & Payments UI (`frontend/src/features/sale/`, `payments/`, `trade/`):**
+  - `SaleEntryPage.tsx` (`cashSale`, `creditSale`), `SaleReturnPage.tsx` (`returnItem22`, `returnInvoice22`), `SaleHistoryPage.tsx` (`saleHistory`), `TradeDocumentModal.tsx` (Summary / 80mm Thermal / A5 / A4 invoice previews), and `PaymentsPage.tsx` (all 7 F4 payment/receipt/expense/staff/party workflows + Accrue Salary + Party Set-off modals).
+
+### Verification Summary
+- `npm.cmd run typecheck`: passed (`tsc -b`, 0 errors).
+- `npm.cmd run lint`: passed (`eslint .`, 0 errors).
+- `npm.cmd test`: passed (`7` files, `29` tests passing including `trading.test.ts` and `salesPayments.test.tsx`).
+- `npm.cmd run build`: passed (`tsc -b && vite build`).
+- Live browser verification (`verify_f3_f4.mjs` against `http://localhost:5173/`): passed (`VERIFY_F3_F4_PASSED`), confirming cash/credit sales, 80mm invoice modal, partial item & invoice returns, FIFO cost reversal, oldest-first customer receipt allocation (`INV-0003`), expense & staff salary accrual/payment, party set-off, reload persistence, and EN LTR / UR RTL layouts (`1366×768`, `1920×1080`) with visually inspected screenshots.
+
+### Next Batch
+- **Combined Batch F5 + F6 — Accounting & Complete Reporting**.
+
+---
+
+## Batch F7 — Utilities & Complete Frontend Finalization (2026-11-30)
+
+### Implemented Scope
+- **Shared Contracts, Types & Pure Helpers (`shared/src/`):**
+  - Added `shared/src/schemas/utilities.ts` (`userUpsertSchema`, `userPrivilegesSchema`, `dayEndCloseSchema`, `resetDemoSchema`) and exported from `shared/src/index.ts`.
+  - Added `DayClosingAccountSummary`, `DayClosingRecord`, `OpenDaySummary`, `DemoBackupType`, `DemoBackupMeta`, `ResetDemoMode` in `shared/src/types/domain.ts`, plus `getNextCalendarDate` and `computeOpenDaySummary` in `shared/src/calculations/accounting.ts`.
+  - Updated `IErpService` in `shared/src/contracts/erpService.ts` removing `deleteAccount`, `listDemoUsers`, `resetDemoFoundation` and adding `listUsers`, `upsertUser`, `saveUserPrivileges`, `getDayEndState`, `closeBusinessDay`, `listBackupHistory`, `createBackupSnapshot`, `getBackupSnapshotText`, `getBackupPreferences`, `setAutoBackupEnabled`, `restoreBackupSnapshot`, and `resetDemoWorkspace`.
+- **Mock Persistence, Backup Archive & Policy Enforcement (`frontend/src/mocks/`):**
+  - Created `frontend/src/mocks/demoBackupArchive.ts` with pure-TS `sha256Hex`, `hashDemoPassword` (salted SHA-256 hashes, never plain-text passwords in backups), and IndexedDB archive `isysware_erp_demo_backups_v1` (with in-memory fallback and 30-day automatic pruning).
+  - Upgraded `demoDb.ts` to `DEMO_SCHEMA_VERSION = 5`, adding `dayClosings`, `autoBackupEnabled`, `lastSavedAt`, hashed password storage (`passwordSalt` + `passwordHash`), and legacy tax account (`1130`, `2020`, `6200`) rejection during migration/restore.
+  - Updated `mockErpService.ts`: closed-day lock (`utilities.closedDayNotAllowed`), COA no-delete & name-only editing policy (`upsertAccount` locks `type`/`subGroup`/`isCashBank` on existing accounts), explicit refund account requirement (`|| doc.paymentAccountCode` fallback removed), and full F7 service RBAC & transactional handlers.
+- **Utilities UI, Draft Guards & Bundle Optimization (`frontend/src/features/utilities/`, `layouts/`, `app/`):**
+  - Implemented `DayEndPage.tsx`, `UsersPage.tsx`, `PrivilegesPage.tsx`, `DataBackupPage.tsx`, `ResetTestDataPage.tsx`, updated `AboutPage.tsx`, and added unsaved-draft (`hasUnsavedDraft`) warning dialog on `Log out` / `Exit` inside `AppShell.tsx` (wired from `SaleEntryPage.tsx`, `StockPurchasePage.tsx`, and `VoucherEntryPage.tsx`).
+  - Added direct `Print / PDF` button across `80mm Thermal`, `A5`, and `A4` tabs in `TradeDocumentModal.tsx` and selected blank `"Select refund account"` default on `SaleReturnPage.tsx` and `StockReturnPage.tsx`.
+  - Added complete `utilities.*`, `about.*`, and `app.exitConfirm*` translations to `en.json` and `ur.json`.
+  - Converted all 65 feature routes in `App.tsx` to `React.lazy` with `<React.Suspense>` around `<Outlet />` inside `AppShell.tsx`, and removed dead `PendingRoutePage` export (`frontend/src/pages/PendingRoutePage.tsx` now exports `NotFoundPage` only). All `66/66` routes defined in `ROUTE_DEFINITIONS` are implemented with zero pending stubs.
+
+### Verification Summary
+- `npm.cmd run typecheck`: passed (`tsc -b`, 0 errors).
+- `npm.cmd run lint`: passed (`eslint .`, 0 errors).
+- `npm.cmd test -- --run`: passed (`10` files, `39` tests passing including `utilitiesE2e.test.tsx`).
+- `npm.cmd run build`: passed (`tsc -b && vite build`; lazy route chunks generated cleanly, `index-8joTXyTw.js` `736.52 kB` / `221.29 kB` gzip, lazy `exceljs.min-DAvX-keS.js` `936.98 kB`).
+- Live headless Edge verification (`verify_f7.mjs` against `http://localhost:5173/`): passed (`VERIFY_F7_PASSED`), confirming COA no-delete enforcement, New User + Privileges assignment, operator `op1` direct-URL & service RBAC blocking, Exit unsaved-draft confirmation dialog, explicit blank refund account check, `80mm Thermal`/`A5`/`A4` Print/PDF modal, Day End business date advancement (`2026-11-30` → `2026-12-01`) + history + closed-day lock, Data Backup + `'Before Restore'` safety copy restore, Reset Test Data (`CLEAR`), EN LTR (`1366×768`) and UR RTL (`1920×1080`) layouts with `0` console/page errors and `0` horizontal overflow.
+
+### Deferred / Unresolved Gates & Next Batch
+- Native desktop storage (`SQLite` online backup API, `Node scrypt` hashing, native OS folder permissions, silent/spooler thermal printing, Electron IPC) remains intentionally deferred until **Batch B1 / D1 / E1** (`frontend` runs cleanly on browser IndexedDB demo store).
+- Host font gate remains open: local Windows system does not have `Jameel Noori Nastaleeq` installed; CSS policy and font diagnostics preserved without Noto substitution.
+- Vite dev server remains running at `http://localhost:5173/`.
+- Next recommended batch (awaiting owner review/approval): **Batch F8 — Complete Frontend Regression & Owner Acceptance** (or backend/database batch `B1` if owner prefers).
+
+---
+
+## Combined Batch F8 + F9 — Global UI/UX Refinement, V35 Theme & Final Frontend QA (2026-11-30)
+
+### Implemented Scope
+- **Reference Discrepancy & Foundation Documentation Sync (`PRD.md`, `TRD.md`, `AGENTS.md`, `SKILLS.md`):**
+  - Inspected `Pos System/` on disk: confirmed `Offline_ERP_Interactive_Prototype_v34.html` is present and preserved unchanged; noted `Pos System/Offline_ERP_Interactive_Prototype_v35_Red_Theme.html` is not present in the workspace, so the exact approved V35 Red & White palette (`#892426`, `#B33132`, `#922426`, `#F9E9E6`, `#F7F5F4`, `#E7BC75`, `#FFFFFF`, `#262626`, `#E5DAD8`) specified by the user was applied centrally while preserving all financial, FIFO, tax-free, and workflow specifications.
+  - Updated palette references in `PRD.md`, `TRD.md`, `AGENTS.md`, and `SKILLS.md`.
+- **Centralized V35 Red & White Theme & Export/Print Palette (`frontend/src/styles/tokens.css`, `tailwind.config.ts`, `globals.css`, `lib/reportExport.ts`):**
+  - Replaced legacy blue/navy tokens with V35 Red & White tokens (`--sidebar-bg: #892426`, `--brand: #B33132`, `--brand-hover: #922426`, `--table-head: #F9E9E6`, `--table-head-text: #731E20`, `--gold: #E7BC75`, `--bg: #F7F5F4`, `--surface: #FFFFFF`, `--line: #E5DAD8`, `--line-soft: #EFE7E5`, `--row-alt: #FAF7F6`, `--row-total: #F5E8E5`, `--ink: #262626`, `--muted: #665B59`). Preserved semantic green/amber/red status badges (`--green`, `--red`, `--danger`), zero decorative gradients, and unframed logo rendering.
+  - Applied deep red `#892426` sidebar with white Lucide icons and subtle gold `#E7BC75` active indicators (`AppShell.tsx`, `WorkspaceBrand.tsx`), white card Login on `#F7F5F4` canvas (`LoginPage.tsx`), and `#B33132` circular Home shortcuts with white icons and gold hover rings (`HomePage.tsx`).
+  - Synchronized HTML print & ExcelJS styling (`lib/reportExport.ts`, `globals.css` `@media print`, `TradeDocumentModal.tsx`) to V35 colors and clean tabular presentation; zero legacy blue hexes remain across `frontend/src`.
+- **Route/URL Hardening & Global UI Alignment Polish:**
+  - Added startup pathname sanitizer in `frontend/src/main.tsx` stripping encoded backtick artifacts (`%60` / `` ` ``) before HashRouter initialization (fixing `/%60#/reports/party-ledger` style copy-paste URLs cleanly).
+  - Standardized input/select/combobox heights (`min-h-[37px]`, `h-[37px]`) and filter button heights across `button.tsx`, `input.tsx`, `select.tsx`, `combobox.tsx`, `DateRangeFilter.tsx`, Master tables, and Report filters; capped stretched filter search inputs (`max-w-[290px]` / `sm:w-[280px]`); aligned `<Label>` baselines and added `whitespace-nowrap` on tabular currency, date, ref, phone, and action columns.
+  - Fixed RTL table numeric alignment mismatch in `globals.css` (`html[dir='rtl'] th.num.text-end, td.num.text-end { text-align: left; }`, `td.num:not(.text-end):not(.text-center) { text-align: right; }`) and split `getPositionParts()` in `lib/reportExport.ts` so PKR numbers remain isolated LTR while English/Urdu balance status labels follow document direction (`ContactLedgersReportPage.tsx`, `BalancesReportPage.tsx`).
+  - Fixed copy-pasted `SaleEntryPage.tsx` label (`t('purchase.addItemLabel')` -> `t('sale.addItemLabel')`) with `en.json`/`ur.json` translations and updated edition copy in `en.json`/`ur.json`.
+
+### Verification Summary
+- `npm.cmd run typecheck`: passed (`tsc -b`, 0 errors).
+- `npm.cmd run lint`: passed (`eslint .`, 0 errors).
+- `npm.cmd test -- --run`: passed (`10` test files, `39` tests passing).
+- `npm.cmd run build`: passed (`tsc -b && vite build`, `1909` modules transformed cleanly, lazy route chunks intact).
+- Comprehensive headless Edge QA (`verify_f8_f9.mjs` against `http://localhost:5173/`): passed (`exit code 0`), confirming `/%60#/reports/party-ledger` URL sanitization, exact V35 computed colors (`#892426` sidebar, `#B33132` Home circles, `#F7F5F4` canvas, `#F9E9E6` table headers), **all 66/66 registered routes across the full 264-check matrix** (`1366×768` & `1920×1080` × EN LTR & UR RTL), collapsed sidebar checks in EN & UR, Party Ledger directory & detail in EN/UR, `A4` invoice modal preview, **0 horizontal overflow**, **0 stretched filter inputs / undersized filter buttons**, **0 `console.error`**, and **0 `pageerror`**. Visually inspected screenshots across Login, Home (expanded & collapsed EN/UR), Products form, Stock Purchase, Sale Cash, Party Payments, Journal Voucher, Invoice Print A4, Party Ledger directory & detail (1366 & 1920 EN/UR), Trial Balance (UR RTL), and Day End (UR RTL).
+
+### Remaining Blockers & Next Batch
+- Missing `Offline_ERP_Interactive_Prototype_v35_Red_Theme.html` file in `Pos System/` (reported; V35 Red & White theme implemented directly from approved palette values while keeping `v34.html` untouched).
+- Host OS lacks `Jameel Noori Nastaleeq` font binary (font availability gate & no-Noto fallback preserved).
+- Native SQLite/Electron IPC (`Batch B1 / D1 / E1`) remains deferred by phase sequence until owner approval.
+- Vite dev server remains running at `http://localhost:5173/`.
+- Next step: **Owner Frontend Acceptance Review** -> proceed to **Batch B1 (Backend Domain/Services)** when approved.
+
+---
+
+## F9 Hotfix — Deterministic V35 Sidebar Tokens & Home Vertical Fit (2026-11-30)
+
+### Root Causes Diagnosed & Fixed
+- **Tailwind v3 RGB Alpha & Deterministic Component Classes (`frontend/src/styles/tokens.css`, `tailwind.config.ts`, `globals.css`, `layouts/AppShell.tsx`):**
+  - Root cause 1: Mapping Tailwind colors directly to `#hex` `var(--...)` strings disabled Tailwind v3 opacity modifiers (`ring-gold/60`, `text-gold/90`, `bg-brand-tint/60`, `border-danger/30`, `text-muted/70`), and an older Vite dev server session had not re-emitted newly added `bg-sidebar` utilities before restart, causing transparent/off-white sidebar rendering behind white text.
+  - Fix: Converted `tailwind.config.ts` theme colors to `rgb(var(--...-rgb) / <alpha-value>)` backed by RGB channel variables in `tokens.css` (preserving all hex variables), AND added deterministic `@layer components` CSS classes in `globals.css` (`.erp-sidebar`, `.erp-sidebar-group-label`, `.erp-sidebar-item`, `.erp-sidebar-item-active`, `.erp-sidebar-subitem`, `.erp-sidebar-subitem-active`, `.erp-shortcut-circle`) bound directly to `var(--sidebar-bg, #892426)` etc., then restarted Vite cleanly (`task-1800` on `http://localhost:5173/`).
+- **Home Launcher Vertical Compactness (`frontend/src/features/home/HomePage.tsx`, `styles/globals.css`):**
+  - Replaced tall `min-h-[calc(100dvh-130px)] pb-16 pt-8`, `margin-top: 48px`, `gap: 32px 18px`, and `76px` shortcut circles with compact `py-5 lg:py-6`, `pb-4 pt-1` brand strip (`58px` max logo height / `46px` `iS` badge), `margin-top: 22px`, `gap: 20px 16px`, and `64px` `#B33132` circles. Fits completely without vertical scrolling across `1280×720`, `1366×650` (desktop browser chrome height), `1366×768`, and `1920×1080` in both EN LTR and UR RTL while preserving all 11 shortcuts cleanly.
+
+### Verification Summary
+- `npm.cmd run typecheck`: passed (`tsc -b`, 0 errors).
+- `npm.cmd run lint`: passed (`eslint .`, 0 errors).
+- `npm.cmd test -- --run`: passed (`10` test files, `39` tests passing).
+- `npm.cmd run build`: passed (`tsc -b && vite build`, `1909` modules transformed cleanly).
+- Live Edge Computed-CSS & Visual QA (`verify_f9_hotfix.mjs` against `http://localhost:5173/`): passed (`exit code 0`, `0` failures, `0` console errors, `0` page errors):
+  - `sidebarBg`: `rgb(137, 36, 38)` (`#892426`), `sidebarColor`: `rgb(255, 255, 255)`, `footerTextColor`: `rgb(255, 255, 255)`.
+  - `activeGroupBg`: `rgba(255, 255, 255, 0.16)`, `activeGroupBorderStart`: `rgb(231, 188, 117)` (`#E7BC75`), `subActiveBg`: `rgb(179, 49, 50)` (`#B33132`), `subActiveShadow`: `rgba(231, 188, 117, 0.72) 0px 0px 0px 1px inset`.
+  - `shortcutCircleBg`: `rgb(179, 49, 50)` (`#B33132`), `bodyBg`: `rgb(247, 245, 244)` (`#F7F5F4`), `tableHeadBg`: `rgb(249, 233, 230)` (`#F9E9E6`).
+  - Home `verticalOverflowPx === 0` (`scrollHeight === innerHeight`) across `1280×720`, `1366×650`, `1366×768`, and `1920×1080` in EN LTR and UR RTL (`expanded` & `collapsed`).
+- Vite dev server remains running cleanly at `http://localhost:5173/`.
+- Remaining blockers unchanged: `Offline_ERP_Interactive_Prototype_v35_Red_Theme.html` not present on disk (`v34.html` preserved); `Jameel Noori Nastaleeq` font binary not installed on Windows host. Awaiting owner visual acceptance.
+
+---
+
+## Final Frontend Hotfix — Application-Wide Layout & Alignment Standardization (2026-11-30)
+
+### Root Causes Fixed
+1. **`Panel.tsx` Zero-Padding Default (`padded = false` → `padded = true`):**
+   - Corrected `Panel.tsx` default (`padded = true`, `p-5` = `20px` body padding, `px-5 py-3.5` header padding, `rounded-[8px]` radius, `mb-5` = `20px` panel gap, `data-erp-panel="true"`). Eliminated zero-padding edge-touching across all 17 Reports, all Accounts Transactions screens, Utilities, and DataTable/form panels, and removed redundant inner `p-3` / outer `space-y-4` wrappers in `SaleEntryPage.tsx`, `StockPurchasePage.tsx`, `BankAccountsPage.tsx`, and `OtherIncomePage.tsx`.
+2. **Root `rem` Scale Mismatch (`globals.css`):**
+   - Separated `html { font-size: 16px; }` from `body { font-size: 13px; }`, restoring Tailwind `1rem = 16px` scaling so `p-6` = exact `24px` page outer padding (`AppShell.tsx`), `p-5` = exact `20px` panel padding, `gap-4` = exact `16px` field gap, `gap-2` = exact `8px` button gap, and `px-3 py-2.5` = exact `10px × 12px` table cell padding.
+3. **Standard Control Heights & Shared Components (`Input`, `Select`, `SearchCombobox`, `Button`, `DateRangeFilter`, `DataTable`, `EditableGrid`, `PageHeader`, `ReportExportBar`):**
+   - Standardized `Input`, `Select`, `SearchCombobox`, and `Button` (`default`) to `40px` (`h-10 min-h-[40px]`); added `.erp-grid-compact` exception (`34px`) for inline `EditableGrid` rows; standardized `DataTable` (`mb-4 gap-4` toolbar + bordered `10×12px` table without double padding), `DateRangeFilter` (`gap-4`, `sm:w-[250px]` search, `40px` Today/Reset buttons), and `PageHeader` (`mb-5`, `gap-2`).
+4. **Accounts & Reports Final Polish (`ChartOfAccountsPage`, `VoucherEntryPage`, `FinancialStatementsPage`, `TradingReportsPage`, `InventoryReportsPage`):**
+   - Replaced final legacy blue COA tree selection/hover hexes (`#e7eff9`, `#1e4d82`, `#f4f7fb`, `#f4f6f8`) with V35 `bg-brand-soft text-table-head-text ring-1 ring-brand-border` and `hover:bg-brand-tint`; standardized `px-3 py-2.5` across all Accounts/Reports/Utilities tables and merged empty spacer cells in `Balance Sheet`; repaired UTF-8 middle-dot/em-dash encoding across 14 edited files.
+
+### Verification Summary
+- `npm.cmd run typecheck`: passed (`tsc -b`, 0 errors).
+- `npm.cmd run lint`: passed (`eslint .`, 0 errors).
+- `npm.cmd test -- --run`: passed (`10` test files, `39` tests passing).
+- `npm.cmd run build`: passed (`tsc -b && vite build`, `1909` modules transformed in `17.53s`).
+- Playwright Browser Geometry Audit (`verify_final_layout.mjs` against `http://localhost:5173/`): passed (**exit code 0**, **292 / 292** route/viewport/locale/collapsed-sidebar geometry checks across all **66** routes, `0` issues, `0` console errors, `0` page errors):
+  - Measured DOM layout: `mainOuterPadding: 24px`, `panelRadius: 8px`, `panelHeaderPadding: 14px 20px`, `panelBodyPadding: 20px`, `filterInputHeight: 40`, `filterBtnHeight: 40`, `tableThPadding: 10px 12px`, `tableTdPadding: 10px 12px`.
+  - Visually inspected screenshots of Customer Ledger, Party Ledger (directory & detail EN/UR), Chart of Accounts, Journal Voucher, Profit & Loss, Trial Balance (UR RTL), Stock Purchase, and Sale on Cash.
+- Vite dev server remains running cleanly at `http://localhost:5173/`.
+- Remaining blockers unchanged: `Jameel Noori Nastaleeq` font binary not installed on host Windows system (font diagnostics preserved without Noto substitution); `Offline_ERP_Interactive_Prototype_v35_Red_Theme.html` not on disk (`v34.html` preserved). Awaiting final frontend acceptance before starting backend/SQLite/Electron phases.
+
+---
+
+## Final Frontend Acceptance — Naming, Party Workflows & Accounting Reconciliation (2026-11-30)
+
+### Changes Implemented
+1. **Final Naming Corrections (EN + UR + Documentation):**
+   - Updated [en.json](file:///f:/Development/Softwares/Junaid%20POS%20System/frontend/src/locales/en.json) and [ur.json](file:///f:/Development/Softwares/Junaid%20POS%20System/frontend/src/locales/ur.json) across navigation routes, page titles, Home shortcuts, breadcrumbs, validation messages, and permissions labels while preserving genuine cash/bank voucher terminology (`CPV`, `CRV`, `BPV`, `BRV`, `Cash Book`, `Cash & Bank Accounts`):
+     - `Sale on Cash` → **Paid Sale** (`وصول شدہ فروخت`), route ID `cashSale` preserved (`/sale/cash`, supports full settlement via Cash, Bank, or Mobile Wallet).
+     - `Sale on Credit` → **Credit Sale** (`ادھار فروخت`), route ID `creditSale` preserved (`/sale/credit`).
+     - `Cash From Customer` → **Receipt From Customer** (`گاہک سے وصولی`), route ID `cashReceipt` preserved (`/payments/cash-from-customer`).
+     - `Cash Recovery` → **Customer Recovery** (`گاہک وصولی`), route ID `recovery24` preserved (`/reports/cash-recovery`).
+     - `Cash Expenses` → **Expense Payment** (`اخراجات کی ادائیگی`), route ID `expenses` preserved (`/payments/cash-expenses`, supports cash and bank/online accounts).
+   - Synced [PRD.md](file:///f:/Development/Softwares/Junaid%20POS%20System/PRD.md), [FORMULAS_AND_CALCULATIONS.md](file:///f:/Development/Softwares/Junaid%20POS%20System/FORMULAS_AND_CALCULATIONS.md), and [AGENTS.md](file:///f:/Development/Softwares/Junaid%20POS%20System/AGENTS.md).
+2. **Separate Dual-Role Party Workflows (`partyReceipt` & `partyPayment`, 67 Total Routes / 65 Sidebar Items):**
+   - Replaced `partyPay` with **`partyReceipt`** (`Receipt From Party` / `پارٹی سے وصولی`, `/payments/receipt-from-party`, types `['sale', 'clientAdvance', 'supplierRefund']`) and **`partyPayment`** (`Payment To Party` / `پارٹی کو ادائیگی`, `/payments/payment-to-party`, types `['purchase', 'supplierAdvance', 'clientRefund']`) in [domain.ts](file:///f:/Development/Softwares/Junaid%20POS%20System/shared/src/types/domain.ts), [routes.ts](file:///f:/Development/Softwares/Junaid%20POS%20System/shared/src/constants/routes.ts), and [trading.ts](file:///f:/Development/Softwares/Junaid%20POS%20System/shared/src/schemas/trading.ts).
+   - Ordered `Payments / Receipts` menu: `Receipt From Customer` → `Payment To Customer` → `Payment To Supplier` → `Receipt From Supplier` → `Receipt From Party` → `Payment To Party` → `Payment To Staff` → `Expense Payment`.
+   - Updated [App.tsx](file:///f:/Development/Softwares/Junaid%20POS%20System/frontend/src/app/App.tsx) (plus legacy redirect `#/payments/party` → `#/payments/receipt-from-party`), [PaymentsPage.tsx](file:///f:/Development/Softwares/Junaid%20POS%20System/frontend/src/features/payments/PaymentsPage.tsx) (explicit `Party Set-off` available from both Party pages), and [mockErpService.ts](file:///f:/Development/Softwares/Junaid%20POS%20System/frontend/src/mocks/mockErpService.ts) (directional history filtering excluding staff `OFF-` offsets, strict target/type separation, and RBAC permission check).
+   - Bumped `DEMO_SCHEMA_VERSION` to `6` in [demoDb.ts](file:///f:/Development/Softwares/Junaid%20POS%20System/frontend/src/mocks/demoDb.ts) and added `migrateUserPrivileges` to safely expand legacy `partyPay` permissions into `['partyReceipt', 'partyPayment']` only for users that held `partyPay`.
+3. **Independent Reconciliation & Party Acceptance Tests:**
+   - Added [reconciliationAudit.test.tsx](file:///f:/Development/Softwares/Junaid%20POS%20System/frontend/src/tests/reconciliationAudit.test.tsx) validating exact numerical reconciliation (`Closing Stock = 5 units / Rs. 500`, `Net Sales = Rs. 450`, `Net COGS = Rs. 300`, `Gross/Net Profit = Rs. 150`, `Cash = Rs. 9,900`, `Customer Receivable = Rs. 150`, `Supplier Payable = Rs. 400`, `Assets = Rs. 10,550`, `Liabilities = Rs. 400`, `Equity + Profit = Rs. 10,150`, `TB diff = 0`, `BS diff = 0`), bank Paid Sale & Expense Payment, Day End date locking, historical as-of reports, dual-role Party Receipt vs Payment separation, explicit set-off, duplicate normalized phone detection, idempotency replay, backup/restore, and safe `partyPay` RBAC migration.
+
+### Verification Results
+- `npm.cmd run typecheck`: passed (`tsc --noEmit` & `tsc -b`, 0 errors).
+- `npm.cmd run lint`: passed (`eslint .`, 0 errors).
+- `npm.cmd test -- --run`: passed (**11 test files, 41 tests passing**, 0 failures).
+- `npm.cmd run build`: passed (`tsc -b && vite build`, 0 errors).
+- Playwright Browser Audit (`verify_final_layout.mjs` against `http://localhost:5173/`): passed (**296 / 296** checks across all **67** unique routes in EN LTR & UR RTL at `1366×768` & `1920×1080`, collapsed sidebar, and `/payments/party` redirect; `0` layout issues, `0` console errors, `0` page errors).
+- Visually inspected EN & UR screenshots for Home (`1366×768`), `Paid Sale`, `Receipt From Party` (EN & UR), `Payment To Party`, `Expense Payment`, `Customer Recovery`, and `User Privileges`.
+- Vite dev server remains active at `http://localhost:5173/`. Ready for owner acceptance before starting Phase B1 (Backend Domain & Security).
+
+---
+
+## Monochrome Cash Memo Invoice Integration & E2E Audit (2026-12-01)
+
+### Summary of Changes
+1. **Shared Cash Memo Data Model & Preparation (`shared/src/types/domain.ts`, `shared/src/calculations/trading.ts`, `frontend/src/mocks/mockErpService.ts`):**
+   - Extended `TradeDocument` and `ReturnEvent` with `previousBalancePaisa` recorded at posting time for historical accuracy on reprints.
+   - Extended `InvoicePrintData` and `prepareInvoicePrintData` to support all 5 document types (`paid_sale`, `credit_sale`, `purchase`, `sale_return`, `purchase_return`), unit-grouped `T. Qty` (`unitSummaries`), `T. Item` (`itemCount`), `lineDiscountPct`, `totalDiscountPaisa`, `previousBalancePaisa`, `outstandingBalancePaisa`, `paymentAccountCode`/`paymentAccountName`, `originalRef` for returns, and strict `changePaisa` guard (never classifying unpaid amounts as change returned).
+2. **One Shared Monochrome Cash Memo Renderer (`frontend/src/lib/cashMemo.ts`, `frontend/src/components/common/CashMemoSheet.tsx`, `frontend/src/styles/globals.css`, `frontend/src/lib/reportExport.ts`):**
+   - Replaced all card-style / red-header invoice templates with one traditional black-and-white Cash Memo layout across `80mm`, `A5`, and `A4` (`@media print` pagination with `table-header-group`, `break-inside: avoid`, and `rawDocument` print support).
+   - 5-column item table (`Item Name`, `Rate`, `QTY`, `Dis%`, `Amount`), `T. Item` / `T. Qty` left summary, right financial summary, and mandatory `Contact for Billing Software: iSysware` / `+92 314 8843707` footer.
+   - Added EN/UR `cashMemo` labels in `frontend/src/locales/en.json` and `frontend/src/locales/ur.json`.
+3. **UI Integration (`TradeDocumentModal.tsx`, `PurchaseDocumentModal.tsx`, `InvoicePrintPage.tsx`, `SaleReturnPage.tsx`, `StockReturnPage.tsx`):**
+   - Unified `TradeDocumentModal` / `PurchaseDocumentModal`, `InvoicePrintPage` (including `sale_return` and `purchase_return` batch/single preview & print), and return history `View / Print` actions in `SaleReturnPage` & `StockReturnPage`.
+4. **Test Polyfill & Invoice Tests (`frontend/src/tests/setup.ts`, `frontend/src/tests/cashMemo.test.tsx`):**
+   - Added Node v26+ `window.localStorage` in-memory fallback in `setup.ts`, resolving the 6 previously failing tests in `accountingReports.test.tsx` and `utilitiesE2e.test.tsx`.
+   - Added `cashMemo.test.tsx` (3 tests) covering Paid Sale, Credit Sale, Sales Return, unit grouping, historical balances, and `80mm`/`A5`/`A4` output.
+
+### Verification Results
+- `npm.cmd run typecheck` & `npm.cmd run build`: passed (`tsc --noEmit`, `tsc -b && vite build`, 1911 modules, 0 errors).
+- `npm.cmd run lint`: passed (`eslint .`, 0 errors).
+- `npm.cmd test`: passed (**12 test files, 44 tests passing**, 0 failures), including `reconciliationAudit.test.tsx`, `accountingReports.test.tsx`, `utilitiesE2e.test.tsx`, `salesPayments.test.tsx`, `purchaseOpening.test.tsx`, `master.test.tsx`, `foundation.test.tsx`, and `cashMemo.test.tsx`.
+- Live Playwright Edge QA (`http://localhost:5173/`): verified `80mm`, `A5`, and `A4` Cash Memo rendering (`rgb(255, 255, 255)` header, `rgb(0, 0, 0)` text, 5 columns, mandatory footer), `0` console errors, and `0` page errors; captured `cash_memo_80mm.png`, `cash_memo_A5.png`, and `cash_memo_A4.png`.
+- Remaining blockers unchanged: `Pos System/Junaid_POS_Invoice_Design_Preview.html` & `v35` HTML not present on disk; `Jameel Noori Nastaleeq` font binary not installed on Windows host.
+
+---
+
+## Frontend Technical QA & Accounting Verification (2026-12-01)
+
+### Bugs Identified & Fixed
+1. **Customer Opening Payable Account Mapping (`frontend/src/mocks/mockErpService.ts` — High):**
+   - `postOpeningContact` previously posted `roleView === 'customer'` opening payable to `2000` (Supplier AP) and promoted `contact.isSupplier = true`, causing `Customer Ledger` (`['1100', '2010']`) and `Customer Balances` to show zero payable.
+   - Fixed to post Customer Opening Payable to `2010` (Client Advances Liability) without promoting `isSupplier`, Supplier Opening Receivable to `1110` (Supplier Advances Asset) without promoting `isCustomer`, and checked both `record.docs` and `record.journal` for duplicate opening prevention.
+2. **Stock Report Damaged Sale Return Valuation Inflation (`shared/src/calculations/accounting.ts`, `frontend/src/features/reports/InventoryReportsPage.tsx` — High):**
+   - `stockAtDate` treated `qtyChange === '0'` (`gte(0)`) on damaged sale return write-off movements (`kind: 'breakage'`, `qtyChange: '0'`, `costPaisa > 0`) as `+costPaisa`, inflating Stock Report value above FIFO layers and `1200` Inventory GL; also replaced `Math.round` with `Decimal.js` half-up rounding.
+   - Extracted `computeProductStockAtDate` into `shared/src/calculations/accounting.ts` summing `costPaisa` only when `qty.gt(0)` and subtracting only when `qty.lt(0)`.
+3. **Other Income Receivable Open AR Linkage (`shared/src/types/domain.ts`, `shared/src/calculations/accounting.ts`, `frontend/src/mocks/mockErpService.ts` — Medium):**
+   - `postOtherIncome` (`receiptMode === 'receivable'`) previously debited `1100` without creating an open AR item, preventing collection in `Receipt From Customer` / `Party Set-off`.
+   - Added `isOtherIncome?: boolean` on `TradeDocument`, created an open AR item (`isOtherIncome: true`, `kind: 'sale'`) in `postOtherIncome`, and excluded `isOtherIncome` from `listTradeDocuments` and `computeOpenDaySummary.salesCount`.
+4. **Parent Expense Group `6000` Guard (`frontend/src/mocks/mockErpService.ts` — Low):**
+   - Blocked `a.code === '6000'` and `PROTECTED_CONTROL_CODES` in `postPaymentBatch` expense validation.
+
+### Verification Results
+- `npm.cmd run lint`: passed (`eslint .`, 0 errors).
+- `npm.cmd run build`: passed (`tsc --noEmit` & `tsc -b && vite build`, 1911 modules, 0 errors).
+- `npm.cmd test`: passed (**13 test files, 47 tests passing**, 0 failures), including new `technicalQaAudit.test.tsx` (Controlled Accounting Scenario exact match + Batches 1–6) and Customer Opening Payable/Receivable regression in `reconciliationAudit.test.tsx`.
+- Live Playwright Edge QA (`verify_qa_browser.mjs` against `http://localhost:5173/`): **67 / 67 routes** verified (`iSysware | Trading ERP`, `0` console errors, `0` page errors).
+- Frontend technical QA complete; stopping prior to Backend (`B1`) / SQLite (`D1`) / Electron (`E1`) pending owner manual usability testing & approval.
+
+---
+
+## Bug Fix QA-002-002 — Stock Purchase Rate Validation (2026-12-01)
+
+### Root Cause
+- `purchaseLineInputSchema` (`shared/src/schemas/trading.ts`), `MockErpService.postPurchase` (`frontend/src/mocks/mockErpService.ts`), and `StockPurchasePage.tsx` only rejected negative purchase rates (`rate < 0`), permitting `rate = 0` on regular purchased quantities (`paidQty > 0`), creating unintended zero-cost FIFO layers.
+
+### Fix Applied
+- **Schema (`shared/src/schemas/trading.ts`):** Added `.superRefine` on `postPurchaseSchema` validating every line (`paidQty >= 0`, `bonusQty >= 0`, `paidQty + bonusQty > 0`, `ratePerEnteredUnit >= 0`, and requiring `ratePerEnteredUnit > 0` whenever `paidQty > 0` with `purchase.ratePositiveRequired`).
+- **Service (`frontend/src/mocks/mockErpService.ts`):** Enforced `paidConv.baseQty.gt(0) && rateDec.lte(0)` rejection inside `postPurchase` before any doc, FIFO layer, movement, settlement, or journal creation (atomic rejection).
+- **UI & Translations (`frontend/src/features/purchase/StockPurchasePage.tsx`, `en.json`, `ur.json`):**
+  - Added `noValidate` on the purchase form so browser native popups never suppress custom validation.
+  - Added live `lineRateErrors` / `liveRateError` computation so invalid purchase rates (`0` on regular `paidQty > 0` lines, or negative rates) trigger immediately on input without requiring clicking `Save Purchase`, and auto-clear when a valid rate `> 0` is entered.
+  - Highlighted the invalid Purchase Rate field with a red border (`border-danger ring-1 ring-danger/40`, `rgb(185, 28, 28)`), added an inline message directly beneath the Purchase Rate input (`purchase.rateGreaterZeroShort` in EN/UR), and moved the `[role="alert"]` validation banner (`purchase.ratePositiveRequired` in EN/UR) above the fold directly below `Save Purchase` in Panel 2 (previously off-screen at the bottom of Panel 3).
+- **Regression Tests (`frontend/src/tests/purchaseOpening.test.tsx`):** Added `QA-002-002` regression test covering zero rate, negative rate, negative/zero quantities, multi-item atomic rejection, zero side effects on rejected postings, valid cash/credit/partial/bonus purchases, authorized `foc_in`, live UI inline/banner error display + red border + auto-clear on entering a valid rate.
+
+### Verification Results
+- `npm.cmd run lint`: passed (`0` errors).
+- `npm.cmd run build`: passed (`tsc --noEmit` & `tsc -b && vite build`, `1911` modules, `0` errors).
+- `npm.cmd test`: passed (**13/13 test files, 48/48 tests passing**).
+- Live Playwright Edge QA (`http://localhost:5173/#/purchase/new` at `1366×768`):
+  - **English (`dir="ltr"`):** Verified live alert `"Purchase rate must be greater than zero for regular purchased items. Use the FOC option for free stock."` visible above the fold (`y = 706px`), inline `"Must be > 0 (use FOC)"`, red border `rgb(185, 28, 28)`, and automatic clearing (`0` alerts) on entering a positive rate (`purchase_rate_zero_en.png`).
+  - **Urdu (`dir="rtl"`):** Verified live alert `"عام خریداری کی اشیاء کے لیے ریٹ صفر سے زیادہ ہونا ضروری ہے۔ مفت اسٹاک کے لیے FOC آپشن استعمال کریں۔"` visible above the fold (`y = 692.69px`), inline `"صفر سے زیادہ ضروری ہے (FOC استعمال کریں)"`, red border `rgb(185, 28, 28)`, and automatic clearing (`0` alerts / `0` inline errors) on entering `150` (`purchase_rate_zero_ur.png`).
+
+---
+
+## UI Improvements — Sidebar Branding & Supplier Invoice Dropdown (2026-12-01)
+
+### Summary of Changes
+1. **Sidebar Logo CSS Fix (`frontend/src/components/common/WorkspaceBrand.tsx`, `frontend/src/layouts/AppShell.tsx`, `frontend/src/styles/globals.css`):**
+   - Removed the unwanted white rectangular background (`bg-white/95`), padding (`px-1.5 py-0.5`), and rounded rectangle (`rounded-[6px]`) from the inverse sidebar logo wrapper, replacing it with `.erp-sidebar-logo-container` (`background: transparent; padding: 0; border: 0; border-radius: 0; box-shadow: none;`).
+   - Preserved `.erp-logo-unframed` (`object-fit: contain`) without cropping or modifying uploaded logos, sized `max-h-[40px] max-w-[40px]` when compact/collapsed and centered cleanly in `AppShell` expanded & collapsed states across both English LTR and Urdu RTL.
+2. **Supplier Invoice No. Searchable Combobox & Duplicate Guard (`frontend/src/components/ui/combobox.tsx`, `frontend/src/features/purchase/StockPurchasePage.tsx`, `frontend/src/mocks/mockErpService.ts`, `frontend/src/locales/en.json`, `frontend/src/locales/ur.json`):**
+   - Added `SearchInputCombobox` (Radix Popover portal anchored to input width, keyboard navigation, search filter, clear/toggle actions, and manual entry support) and shared `filterComboboxOptions` helper in `combobox.tsx`.
+   - Updated `StockPurchasePage` (`lg:grid-cols-12` header row) to load existing purchase bills via `erpService.listTradeDocuments('purchase', { includeOpening: false })`, populate supplier-scoped `supplierInvoiceOptions` dynamically, clear `supplierRef` when switching suppliers, show contextual empty states, allow manual entry of new supplier invoice numbers, and warn/block + allow read-only modal preview when an existing invoice reference is selected without reposting or modifying accounting/FIFO/purchase rate rules.
+   - Enforced atomic duplicate `supplierRef` rejection (`CONFLICT` / `'purchase.duplicateSupplierRef'`) per `(contactId, normalizedSupplierRef)` inside `MockErpService.postPurchase` (after idempotency replay checks, allowing blank refs and cross-supplier uniqueness).
+3. **Regression Tests (`frontend/src/tests/foundation.test.tsx`, `frontend/src/tests/purchaseOpening.test.tsx`):**
+   - Verified `.erp-sidebar-logo-container` & `.erp-logo-unframed` rendering in expanded/collapsed states.
+   - Verified supplier-scoped dropdown loading, empty states, clearing on supplier switch, duplicate blocking (UI & service), manual new ref entry, and auto-generated `PUR-xxxx` internal refs while preserving `QA-002-002` purchase rate validation.
+
+### Verification Results
+- `npm.cmd run lint`: passed (`eslint .`, `0` errors).
+- `npm.cmd run build`: passed (`tsc --noEmit` + `tsc -b && vite build`, `1911` modules).
+- `npm.cmd test`: passed (**13 / 13** test files, **49 / 49** tests passing).
+- Live Playwright Edge QA (`http://localhost:5173/` at `1366×768`): verified expanded/collapsed sidebar logo (`rgba(0, 0, 0, 0)` bg, `0px` padding/border, `none` shadow, `contain`, `ratioDiff: 0`, `clipsAside: false`) and `/purchase/new` supplier invoice combobox across English LTR and Urdu RTL (`0` console/page errors).
+
+---
+
+## Stock Purchase — Supplier-wise Automatic Invoice Reference (2026-12-01)
+
+### Summary of Changes
+1. **Shared Domain Model, Schema & Service Contract (`shared/src/types/domain.ts`, `shared/src/schemas/trading.ts`, `shared/src/calculations/trading.ts`, `shared/src/contracts/erpService.ts`):**
+   - Added `supplierPurchaseRef?: string` on `TradeDocument` and `InvoicePrintData`, strictly separated from `supplierRef?: string` (actual external supplier-issued invoice number).
+   - Exported `SupplierPurchaseReferenceEntry`, `SupplierPurchaseReferencesPayload`, and `formatSupplierPurchaseRef(supplierCode, seq)` (`<SUPPLIER_CODE>-0001`), and passed `supplierPurchaseRef` cleanly in `prepareInvoicePrintData` without mutating historical `supplierRef` values or `PUR-XXXX` numbering.
+   - Added optional `useAutoSupplierRef?: boolean` on `postPurchaseSchema` (with validation forbidding combined `useAutoSupplierRef: true` + non-empty `supplierRef`) and declared `getSupplierPurchaseReferences(contactId)` on `IErpService`.
+2. **Independent Supplier-wise Sequence & Atomic Reservation (`frontend/src/mocks/demoDb.ts`, `frontend/src/mocks/mockErpService.ts`):**
+   - Added `counters.supplierPurchaseSeq: Record<string, number>` keyed by canonical `contact.id` (migrated safely in `migrateWorkspaceRecord` and cleared only on `resetDemoWorkspace` transaction reset).
+   - Implemented `getSupplierPurchaseReferences(contactId)` (non-mutating peek for `suggestedRef` + supplier-scoped `previousRefs` tagged `'external'` vs `'system'`).
+   - Updated `postPurchase` to detect duplicates against both `supplierRef` and `supplierPurchaseRef` for the same supplier (`CONFLICT` / `'purchase.duplicateSupplierRef'`), and atomically reserve/increment `supplierPurchaseSeq[supplier.id]` only upon successful posting when `useAutoSupplierRef` is true (`doc.supplierRef = ''`, `doc.supplierPurchaseRef = reservedRef`). Validation failures or cancelled forms leave sequences untouched.
+3. **UI, Combobox, History, Print & Translations (`frontend/src/components/ui/combobox.tsx`, `frontend/src/features/purchase/StockPurchasePage.tsx`, `frontend/src/features/purchase/PurchaseHistoryPage.tsx`, `frontend/src/lib/cashMemo.ts`, `frontend/src/components/common/CashMemoSheet.tsx`, `frontend/src/locales/en.json`, `frontend/src/locales/ur.json`):**
+   - Extended `ComboboxOption` with `badge` / `badgeVariant` and `SearchInputCombobox` with `activeBadge`, `selectOnAutoFocus`, and clean 2-row option rendering so long Urdu badges and reference codes never wrap mid-token.
+   - `/purchase/new` auto-suggests the supplier's next available system reference (`Suggested · System Ref` at the top of the dropdown), lists previously used references marked `Already used` (`External · Already used` vs `System Ref · Already used`), refreshes on supplier change, supports optional manual external invoice entry, prevents duplicate submission, and preserves `QA-002-002` live purchase rate validation.
+   - `PurchaseHistoryPage`, `buildCashMemoHtml`, and `CashMemoSheet` label external supplier invoices (`Ext Inv` / `Supplier Inv #`) separately from system-generated supplier references (`Sup Ref` / `Supplier Ref #`).
+4. **Tests (`frontend/src/tests/purchaseOpening.test.tsx`):**
+   - Expanded `Task 2` regression tests verifying independent supplier sequences, zero sequence consumption on preview/validation failure/Cancel, auto-ref assignment vs manual external ref entry, dropdown ordering and `Already used` markers, duplicate blocking across both ref types, and historical + auto-ref Cash Memo reprinting.
+
+### Verification Results
+- `npm.cmd run lint`: passed (`eslint .`, `0` errors).
+- `npm.cmd run build`: passed (`tsc --noEmit` & `tsc -b && vite build`, `1911` modules).
+- `npm.cmd test`: passed (**13 / 13** test files, **49 / 49** tests passing, including all 5 tests in `purchaseOpening.test.tsx`).
+- Live Playwright Edge QA (`verify_supplier_auto_ref.cjs` against `http://localhost:5173/`): verified `C-003-0001` vs `C-001-0001` independent supplier sequences, `rate = 0` blocked without advancing sequence, posting `PUR-0002` reserving `C-003-0001` (`C-003-0002` suggested next), `Already used` warnings, `Purchase History` labels, Cash Memo preview, and English LTR + Urdu RTL layouts (`0` console/page errors).
+
+---
+
+## Final Frontend QA, Accounting Reconciliation & Release Readiness (2026-12-02)
+
+### Summary of Changes
+1. **i18n Key Parity & Leakage Fixes (`QA-FINAL-001`, `frontend/src/locales/en.json`, `ur.json`):**
+   - Added all missing EN & UR translation keys identified by static `t()` scan (`purchase.returnReason`, `payments.transactionHistory`, `payments.selectContactPlaceholder`, `payments.expenseAccount`, `payments.insufficientFunds`, `cashMemo.cashMemoTitle`, `cashMemo.invNoShort`, `cashMemo.nameLabel`, `cashMemo.addressLabel`, `cashMemo.discShort`, `cashMemo.anyCharges`, `common.phone`, `common.email`, plus `saleReturn.soldQtyCol`, `saleReturn.returnDate`, `saleReturn.selectRefundAccount`, `purchaseReturn.returnDate`, `cashMemo.cashTendered`, `cashMemo.netPayment`).
+2. **Central Narration Deduplication (`QA-FINAL-002`, `shared/src/calculations/accounting.ts`, `GeneralLedgerPage.tsx`, `DailyTransactionsPage.tsx`, `TradingReportsPage.tsx`):**
+   - Added `composeLedgerNarration(...)` in `shared/src/calculations/accounting.ts` to deduplicate `·`-separated segments while keeping references, notes, and contact names intact.
+3. **Return Modal Latest Voucher Selection & Labels (`QA-FINAL-003`, `004`, `005`, `SaleReturnPage.tsx`, `StockReturnPage.tsx`, `TradeDocumentModal.tsx`, `InvoicePrintPage.tsx`):**
+   - Auto-opened newly created return vouchers (`returnId: res.data.id`) after submission in `SaleReturnPage` and `StockReturnPage`, sorted return registers and modal selector newest-first, switched `InvoicePrintPage` return preview default to the latest return, replaced supplier refund wording on `SaleReturnPage` with `saleReturn.selectRefundAccount`, and replaced `Purchase date` / `Purchased` headers on sales/purchase return screens with `Return Date` / `Sold Qty` / `Sale date`.
+4. **Cash Tendered / Change / Net Payment Presentation (`QA-FINAL-006`, `frontend/src/lib/cashMemo.ts`, `frontend/src/features/sale/SaleEntryPage.tsx`):**
+   - Updated `CashMemoLabels`, `getCashMemoSummaryRows`, and `SaleEntryPage` summary footer to clearly show `Cash Tendered`, `Change Returned`, and `Net Payment` when `changePaisa > 0`, while accounting continues to post only net retained cash (`paidPaisa`).
+5. **Comprehensive Final QA Tests & Report (`frontend/src/tests/finalFrontendQa.test.tsx`, `FINAL_FRONTEND_QA_REPORT.md`):**
+   - Added 6 Vitest suites covering `QA-FINAL-001`–`QA-FINAL-008`, clean isolated E2E accounting & FIFO reconciliation (TB/BS `0` diff), and real `ExcelJS` XLSX + raw UTF-8 BOM CSV `Papa.parse` read-back verification.
+   - Documented `QA-FINAL-009` historical IndexedDB records (`PUR-0018`, `OB-0009-CR`, `PUR-0017`) and full QA audit in `FINAL_FRONTEND_QA_REPORT.md`.
+
+### Verification Results
+- `node audit_i18n.cjs`: `MISSING_EN: []`, `MISSING_UR: []`.
+- `npm.cmd run lint`: passed (`eslint .`, exit `0`).
+- `npm.cmd run build`: passed (`@isysware/shared tsc --noEmit` + `@isysware/frontend tsc -b && vite build`, `1911` modules, exit `0`).
+- `npm.cmd test`: passed (**14 / 14** test files, **55 / 55** tests passing, exit `0`).
+- Live Playwright Edge QA (`verify_final_qa_browser.mjs` against `http://localhost:5173/` at `1366×768`): verified all **67 / 67** English routes + **67 / 67** Urdu RTL routes (`enFailures: []`, `urFailures: []`, `hasReturnDate: true`, `hasPurchaseDateLeak: false`, `hasDupInCb: false`, `persistedDir: "rtl"`, `consoleErrors: []`, `pageErrors: []`).
