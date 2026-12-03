@@ -508,6 +508,45 @@
 ### Verification Summary
 - **Backend (`backend/`):** `npm.cmd test` (**13 / 13 suites, 45 / 45 tests passed** including `b2Masters.test.ts` and `b2OpeningReconciliation.test.ts`), `npm.cmd run typecheck` (`0`), `npm.cmd run lint` (`0`), `npm.cmd run build` (`0`), `npx.cmd prisma validate` (`0`).
 - **Shared + Frontend (`E:\Projects\Crockery Store`):** `npm.cmd run typecheck` (`0`), `npm.cmd run lint` (`0`), `npm.cmd run build` (`0`, `1911` modules), `npm.cmd test` (**15 / 15 files, 59 / 59 tests passed**).
-- **Dev DB Note:** `20261203084000_b2_journal_immutability` passed `prisma migrate deploy` on an isolated copy of `erp_pre_b2.db` and across all Jest suites; deploying to live `backend/prisma/erp.db` awaits closing the owner's `DB Browser for SQLite` window (`database is locked`).
+- **Dev DB Status:** `20261203084000_b2_journal_immutability` deployed cleanly to live `backend/prisma/erp.db` (`npx.cmd prisma migrate deploy` -> `exit 0`, `npx.cmd prisma migrate status` -> `Database schema is up to date!`, `PRAGMA integrity_check = ok`, `PRAGMA foreign_key_check = []`, `14` triggers verified, `contacts: 0, employees: 0, products: 0, journals: 0, movements: 0, coa: 31, sequences: 9, unitSettings: 1, workspaceConfig: 1`, live compiled server smoke test `SMOKE_HEALTH=200 SMOKE_BOOTSTRAP=200`).
 - **Documentation Added/Updated:** [B2_MASTERS_OPENING_QA_REPORT.md](file:///e:/Projects/Crockery%20Store/B2_MASTERS_OPENING_QA_REPORT.md), [DATABASE_SCHEMA.md](file:///e:/Projects/Crockery%20Store/DATABASE_SCHEMA.md), [BACKEND_ARCHITECTURE.md](file:///e:/Projects/Crockery%20Store/BACKEND_ARCHITECTURE.md), [MOCK_DATA_REMOVAL_TRACKER.md](file:///e:/Projects/Crockery%20Store/MOCK_DATA_REMOVAL_TRACKER.md).
 - **Next Batch (Awaiting Owner Authorization):** **Prompt 04 — B3: Purchases, Stock Returns, Stock Events (FOC/Expiry/Breakage) & Sales**.
+
+---
+
+## Batch B3, B4 & B5 — Purchases, FIFO Inventory, Sales, COGS, Payments & Accounting (2026-12-03)
+
+### Implemented Backend Modules (`backend/src/modules/`)
+- **B3 Purchases & Inventory (`inventory/`, `purchases/`):** Pre-B3 backup (`Backups/pre_b3_backup_20261203/erp_pre_b3.db`); FIFO engine (`consumeFifoLayers`, `consumeSpecificFifoLayer`); `/api/inventory/*` (`summary`, `movements`, `layers`, `events` for `foc_in`/`expiry`/`breakage`); `/api/purchases/*` (Credit/Partial/Cash/Bank purchases, `supplier-refs`, `returns` with `Debit note` & `Refund` settlement).
+- **B4 Sales, Returns & COGS (`sales/`):** Pre-B4 backup (`Backups/pre_b4_backup_20261203/erp_pre_b4.db`); `/api/sales/*` (Paid/Credit/Partial/Retail `4000`/Wholesale `4010`/Other Charges `4100`/Cash Tendered & Change/Inline Customer/FIFO COGS `Dr 5000 / Cr 1200`, Resellable proportional cost restoration, Damaged `6020 Stock Loss` returns).
+- **B5 Payments, Staff, Expenses & Vouchers (`payments/`, `vouchers/`):** Pre-B5 backup (`Backups/pre_b5_backup_20261203/erp_pre_b5.db`); `/api/payments/*` (`open-items`, `contact-balances`, `staff-balances`, `salary-accruals`, `expenses`, `settlements`, `journals`, `batch`, `party-setoff`, `advance-offset`); `/api/vouchers/*` (`JV`/`CPV`/`CRV`/`BPV`/`BRV`, `transfer`, `other-income`, `capital-contribution`, `/:id/reverse`).
+
+### Verification Summary
+- **Backend (`backend/`):** `npm.cmd test` (**22 / 22 suites, 64 / 64 tests passed**), `typecheck` (`0`), `lint` (`0`), `build` (`0`), `prisma validate` (`0`), `prisma migrate status` (`Database schema is up to date!`).
+- **Live Dev DB (`backend/prisma/erp.db`):** `PRAGMA integrity_check = ok`, `PRAGMA foreign_key_check = []`, `14` triggers verified, zero mock business records (`contacts: 0, employees: 0, products: 0, docs: 0, journals: 0, settlements: 0, expenses: 0, salaries: 0, coa: 31`), compiled server smoke test (`SMOKE_HEALTH=200 SMOKE_BOOTSTRAP=200`).
+- **Shared + Frontend (`E:\Projects\Crockery Store`):** **15 / 15 test files, 59 / 59 tests passed** (`123 / 123` combined tests).
+- **Documentation Added/Updated:** [B3_PURCHASES_INVENTORY_QA_REPORT.md](file:///e:/Projects/Crockery%20Store/B3_PURCHASES_INVENTORY_QA_REPORT.md), [B4_SALES_RETURNS_QA_REPORT.md](file:///e:/Projects/Crockery%20Store/B4_SALES_RETURNS_QA_REPORT.md), [B5_PAYMENTS_ACCOUNTING_QA_REPORT.md](file:///e:/Projects/Crockery%20Store/B5_PAYMENTS_ACCOUNTING_QA_REPORT.md), [BACKEND_ARCHITECTURE.md](file:///e:/Projects/Crockery%20Store/BACKEND_ARCHITECTURE.md), [REPORT_DATA_SOURCE_MAP.md](file:///e:/Projects/Crockery%20Store/REPORT_DATA_SOURCE_MAP.md), [MOCK_DATA_REMOVAL_TRACKER.md](file:///e:/Projects/Crockery%20Store/MOCK_DATA_REMOVAL_TRACKER.md), [backend/README.md](file:///e:/Projects/Crockery%20Store/backend/README.md).
+- **Next Batch (Awaiting Owner Authorization):** **Prompt 07 — B6: Reporting & Ledgers**.
+
+---
+
+## Batch B6 — Reporting, Ledgers & Financial Reconciliation (2026-12-03)
+- Created pre-B6 SQLite backup `Backups/pre_b6_backup_20261203/erp_pre_b6.db` via `VACUUM INTO` (`PRAGMA integrity_check = ok`).
+- Fixed journal status filter (`status: { in: ['POSTED', 'REVERSED'] }`) across `accounts.service.ts`, `payments.service.ts`, `vouchers.service.ts`, and `reports.service.ts` so historical as-of-date reports and controlled reversals (`REV-XXXX`) include both original and compensating entries accurately.
+- Implemented `backend/src/modules/reports/` (`reports.service.ts`, `reports.routes.ts`, mounted at `/api/reports` in `app.ts`) covering all 16 read-only snapshot-consistent reporting endpoints reusing `@isysware/shared`.
+- Added `backend/tests/b6ReportsReconciliation.test.ts`, `backend/tests/b6HistoricalReversalsAndSecurity.test.ts`, and `backend/tests/b6AcceptanceGaps.test.ts` verifying Scenario A (`Rs. 171,900`), Scenario D (`Assets 302,000`, `Profit 1,000`, `TB 303,900`, `0` subledger diffs), Scenario F (Employee Salary & Advance), Scenario G (Day 1 before Day 2 reversal), Scenario I (cross-month historical filters & concurrent read/write consistency), Scenario J (Empty DB), and report RBAC.
+- Targeted Final B6 Verification passed: **25 / 25 backend suites (69 / 69 tests)** + **15 / 15 frontend files (59 / 59 tests)** = **128 / 128 combined tests**, `typecheck`/`lint`/`build`/`prisma validate`/`prisma migrate status` (`0`), `PRAGMA integrity_check = ok`, `14` triggers, zero mock business data, and compiled server `/api/health = 200`. **B6 COMPLETED AND VERIFIED**.
+- Documented in [B6_REPORTING_LEDGERS_QA_REPORT.md](file:///e:/Projects/Crockery%20Store/B6_REPORTING_LEDGERS_QA_REPORT.md), [BACKEND_ARCHITECTURE.md](file:///e:/Projects/Crockery%20Store/BACKEND_ARCHITECTURE.md), [MOCK_DATA_REMOVAL_TRACKER.md](file:///e:/Projects/Crockery%20Store/MOCK_DATA_REMOVAL_TRACKER.md), and [backend/README.md](file:///e:/Projects/Crockery%20Store/backend/README.md).
+- **Next Batch (Awaiting Owner Authorization):** **Prompt 08 — B7: Utilities, Day End, Backup & Restore** (completed below).
+
+---
+
+## Batch B7 — Utilities, Day End, Backup & Restore (2026-12-03)
+- Created pre-B7 SQLite backup `Backups/pre_b7_backup_20261203/erp_pre_b7.db` (`589,824` bytes, `PRAGMA integrity_check = ok`, `PRAGMA foreign_key_check = []`).
+- Added forward-only migration `20261203190000_b7_day_end_cash_reconciliation` (`DayClosing` cash count/variance columns and `DayClosingAccount` actual/variance columns) and deployed cleanly (`4` migrations up to date).
+- Implemented `backend/src/modules/day-end/` (`GET /api/day-end`, `GET /api/day-end/history`, `POST /api/day-end/close`) reusing `computeOpenDaySummary`, enforcing physical cash variance reasons without auto-journals, closed-date locking, and concurrent serialization.
+- Implemented `backend/src/modules/backup/` (`GET /api/backups/history`, `GET/PUT /api/backups/preferences`, `POST /api/backups`, `GET /api/backups/:id/download`, `POST /api/backups/restore/validate`, `POST /api/backups/restore`) using `VACUUM INTO`, SHA-256 checksums, SQLite integrity/FK/schema/owner checks, pre-restore safety backups, maintenance mode, deterministic rollback on failure, and post-restore session revocation + `tokenVersion` bump.
+- Fixed `/api/sales/returns` `date` pass-through in `sales.routes.ts` and added `runConsistentRead` RW snapshot gate in `transactionManager.ts` for deterministic multi-query report snapshots.
+- Added `backend/tests/b7DayEndBackupRestore.test.ts` and `backend/tests/b7JournalAndSnapshotGates.test.ts`: **27 / 27 backend suites (75 / 75 tests)** passed, `typecheck`/`lint`/`build`/`prisma validate`/`prisma migrate status` (`0`), `PRAGMA integrity_check = ok`, `14` triggers, zero mock business data, and compiled server `SMOKE_HEALTH=200 SMOKE_BOOTSTRAP=200`. **B7 COMPLETED AND VERIFIED**.
+- Documented in [B7_UTILITIES_DAY_END_BACKUP_QA_REPORT.md](file:///e:/Projects/Crockery%20Store/B7_UTILITIES_DAY_END_BACKUP_QA_REPORT.md).
+- **Next Batch (Awaiting Owner Authorization):** **Prompt 09 — I1: Frontend-Backend Integration & Complete Runtime Mock Service Removal**.

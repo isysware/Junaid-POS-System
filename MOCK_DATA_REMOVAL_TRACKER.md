@@ -27,3 +27,7 @@ This tracker records every temporary mock dependency, dummy seed source, real ba
 - [x] Owner's existing browser Company Profile and IndexedDB workspace left completely untouched.
 - [x] Automated test suites (`tests/*.test.ts`) isolated inside temporary `os.tmpdir()` SQLite files; zero test fixtures imported by `backend/src/`.
 - [x] B2 verification (`2026-12-03`): `erp.db` remains untouched with zero mock business records; all B2 test fixtures run strictly inside `os.tmpdir()`.
+- [x] B3 verification (`2026-12-03`): `erp.db` remains untouched with zero mock business records; all B3 purchase/FIFO/return tests run strictly inside `os.tmpdir()`.
+- [x] B4 verification (`2026-12-03`): `erp.db` remains untouched with zero mock business records; all B4 sales/COGS/return tests run strictly inside `os.tmpdir()`.
+- [x] B5 verification (`2026-12-03`): `erp.db` remains untouched with zero mock business records; all B5 payment/advance/salary/voucher tests run strictly inside `os.tmpdir()`.
+- [x] B6 verification (`2026-12-03`): `erp.db` remains untouched with zero mock business records; all B6 report/ledger/reversal tests run strictly inside `os.tmpdir()`.

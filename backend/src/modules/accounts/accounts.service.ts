@@ -58,7 +58,7 @@ export async function getPostedAccountBalancesMap(
   const lines = await db.journalLine.findMany({
     where: {
       entry: {
-        status: 'POSTED',
+        status: { in: ['POSTED', 'REVERSED'] },
       },
     },
     select: {

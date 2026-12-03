@@ -54,3 +54,9 @@ Offline Windows desktop ERP backend service built with **Node.js + TypeScript + 
 - `GET/POST/PUT/PATCH/DELETE /api/products` & `POST /api/products/bulk-import` — Products (`BT-101+`), Package Sizes, & Atomic Bulk Import
 - `GET/POST/PUT /api/accounts` — Chart of Accounts (`DEFAULT_COA` + `POSTED`-journal derived balances)
 - `GET /api/opening-balances`, `POST /api/opening-balances/contact`, `POST /api/opening-balances/stock`, `POST /api/opening-balances/cash` — Opening Balances & Register
+- `GET /api/inventory/summary`, `GET /api/inventory/movements`, `GET /api/inventory/layers`, `POST /api/inventory/events` — Inventory, FIFO Layers & Stock Events (`foc_in`, `expiry`, `breakage`)
+- `GET /api/purchases`, `GET /api/purchases/:id`, `GET /api/purchases/supplier-refs/:contactId`, `POST /api/purchases`, `POST /api/purchases/returns` — Purchases & Purchase Returns
+- `GET /api/sales`, `GET /api/sales/:id`, `POST /api/sales`, `POST /api/sales/returns` — Paid/Credit/Retail/Wholesale Sales & Resellable/Damaged Sales Returns
+- `GET/POST /api/payments/*` (`/open-items`, `/contact-balances`, `/staff-balances`, `/salary-accruals`, `/expenses`, `/settlements`, `/journals`, `/batch`, `/party-setoff`, `/advance-offset`) — Recoveries, Payments, Advances, Salaries, Expenses & Set-offs
+- `GET/POST /api/vouchers/*` (`/`, `/transfer`, `/other-income`, `/capital-contribution`, `/:id/reverse`) — Vouchers (`JV/CPV/CRV/BPV/BRV`), Transfers, Other Income, Capital & Controlled Reversals
+- `GET /api/reports/*` (`/dashboard`, `/trial-balance`, `/profit-loss`, `/balance-sheet`, `/general-ledger`, `/cash-book`, `/daily-transactions`, `/contact-ledger`, `/contact-balances`, `/employee-ledger`, `/stock`, `/product-ledger`, `/sales-summary`, `/purchase-summary`, `/recovery`, `/expenses-detail`) — Read-only Reports & Ledgers

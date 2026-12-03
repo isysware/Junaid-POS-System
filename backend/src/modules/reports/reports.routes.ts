@@ -1,0 +1,381 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { forbiddenError } from '../../common/errors/AppError';
+import { validateZod } from '../../common/validation/zodValidate';
+import { prisma } from '../../lib/prisma';
+import {
+  extractRequestId,
+  requireAnyRoutePermission,
+  requireAuth,
+  requireRoutePermission,
+} from '../../middleware/auth';
+import { isRouteAllowed, type RouteId } from '../../shared';
+import { recordAudit } from '../audit/audit.service';
+import {
+  getAccountLedgerReport,
+  getBalanceSheetReport,
+  getContactBalancesSummaryReport,
+  getContactLedgerReport,
+  getDailyTransactionsReport,
+  getDashboardOverview,
+  getEmployeeLedgerReport,
+  getExpensesDetailReport,
+  getProductLedgerReport,
+  getProfitAndLossReport,
+  getPurchaseSummaryReport,
+  getRecoveryReport,
+  getSalesSummaryReport,
+  getStockReport,
+  getTrialBalanceReport,
+} from './reports.service';
+
+const dateRangeQuerySchema = z.object({
+  fromDate: z.string().trim().optional(),
+  toDate: z.string().trim().optional(),
+});
+
+const accountLedgerQuerySchema = dateRangeQuerySchema.extend({
+  accountCode: z.string().trim().min(1).default('1000'),
+});
+
+const dailyQuerySchema = dateRangeQuerySchema.extend({
+  entryType: z.string().trim().optional(),
+  page: z.coerce.number().int().positive().optional(),
+  pageSize: z.coerce.number().int().positive().optional(),
+});
+
+const contactLedgerQuerySchema = dateRangeQuerySchema.extend({
+  contactId: z.string().trim().min(1),
+  roleScope: z.enum(['client', 'supplier', 'party']).default('party'),
+});
+
+const contactBalancesQuerySchema = z.object({
+  roleScope: z.enum(['client', 'supplier', 'party']).default('client'),
+  asOfDate: z.string().trim().optional(),
+  search: z.string().trim().optional(),
+});
+
+const employeeLedgerQuerySchema = dateRangeQuerySchema.extend({
+  employeeId: z.string().trim().optional(),
+});
+
+const stockReportQuerySchema = z.object({
+  asOfDate: z.string().trim().optional(),
+  category: z.string().trim().optional(),
+  search: z.string().trim().optional(),
+});
+
+const productLedgerQuerySchema = dateRangeQuerySchema.extend({
+  productId: z.string().trim().min(1),
+});
+
+const salesSummaryQuerySchema = dateRangeQuerySchema.extend({
+  saleType: z.enum(['Retail', 'Wholesale']).optional(),
+  contactId: z.string().trim().optional(),
+  page: z.coerce.number().int().positive().optional(),
+  pageSize: z.coerce.number().int().positive().optional(),
+});
+
+const purchaseSummaryQuerySchema = dateRangeQuerySchema.extend({
+  contactId: z.string().trim().optional(),
+  page: z.coerce.number().int().positive().optional(),
+  pageSize: z.coerce.number().int().positive().optional(),
+});
+
+const recoveryQuerySchema = dateRangeQuerySchema.extend({
+  contactId: z.string().trim().optional(),
+});
+
+const expensesDetailQuerySchema = dateRangeQuerySchema.extend({
+  accountCode: z.string().trim().optional(),
+});
+
+export const reportsRouter = Router();
+
+reportsRouter.use(requireAuth);
+
+reportsRouter.get(
+  '/dashboard',
+  validateZod(dateRangeQuerySchema, 'query'),
+  async (req, res, next) => {
+    try {
+      const overview = await getDashboardOverview(
+        req.auth!,
+        req.query as { fromDate?: string; toDate?: string },
+      );
+      res.status(200).json(overview);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+reportsRouter.get(
+  '/trial-balance',
+  requireRoutePermission('tb'),
+  validateZod(dateRangeQuerySchema, 'query'),
+  async (req, res, next) => {
+    try {
+      const { fromDate, toDate } = req.query as { fromDate?: string; toDate?: string };
+      const report = await getTrialBalanceReport(fromDate, toDate);
+      res.status(200).json(report);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+reportsRouter.get(
+  '/profit-loss',
+  requireRoutePermission('profit'),
+  validateZod(dateRangeQuerySchema, 'query'),
+  async (req, res, next) => {
+    try {
+      const { fromDate, toDate } = req.query as { fromDate?: string; toDate?: string };
+      const report = await getProfitAndLossReport(fromDate, toDate);
+      res.status(200).json(report);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+reportsRouter.get(
+  '/balance-sheet',
+  requireRoutePermission('bs'),
+  validateZod(dateRangeQuerySchema, 'query'),
+  async (req, res, next) => {
+    try {
+      const { fromDate, toDate } = req.query as { fromDate?: string; toDate?: string };
+      const report = await getBalanceSheetReport(fromDate, toDate);
+      res.status(200).json(report);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+reportsRouter.get(
+  '/general-ledger',
+  requireRoutePermission('gl'),
+  validateZod(accountLedgerQuerySchema, 'query'),
+  async (req, res, next) => {
+    try {
+      const report = await getAccountLedgerReport(
+        req.query as { accountCode: string; fromDate?: string; toDate?: string },
+      );
+      res.status(200).json(report);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+reportsRouter.get(
+  '/cash-book',
+  requireRoutePermission('cashbook'),
+  validateZod(accountLedgerQuerySchema, 'query'),
+  async (req, res, next) => {
+    try {
+      const report = await getAccountLedgerReport(
+        req.query as { accountCode: string; fromDate?: string; toDate?: string },
+      );
+      res.status(200).json(report);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+reportsRouter.get(
+  '/daily-transactions',
+  requireRoutePermission('daily24'),
+  validateZod(dailyQuerySchema, 'query'),
+  async (req, res, next) => {
+    try {
+      const report = await getDailyTransactionsReport(
+        req.query as {
+          fromDate?: string;
+          toDate?: string;
+          entryType?: string;
+          page?: number;
+          pageSize?: number;
+        },
+      );
+      res.status(200).json(report);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+reportsRouter.get(
+  '/contact-ledger',
+  requireAnyRoutePermission(['clientLedger', 'supplierLedger', 'partyLedger']),
+  validateZod(contactLedgerQuerySchema, 'query'),
+  async (req, res, next) => {
+    try {
+      const { contactId, roleScope, fromDate, toDate } = req.query as z.infer<
+        typeof contactLedgerQuerySchema
+      >;
+      const requiredRoute: RouteId =
+        roleScope === 'client'
+          ? 'clientLedger'
+          : roleScope === 'supplier'
+            ? 'supplierLedger'
+            : 'partyLedger';
+      const actor = req.auth!;
+      if (!isRouteAllowed(actor, requiredRoute)) {
+        await recordAudit(prisma, {
+          actorUserId: actor.userId,
+          actorUsername: actor.username,
+          actorDisplayName: actor.displayName,
+          action: 'AUTHZ_DENIED',
+          entityType: 'Route',
+          entityId: requiredRoute,
+          outcome: 'DENIED',
+          ipAddress: req.ip,
+          requestId: extractRequestId(req) ?? undefined,
+        });
+        return next(forbiddenError(`You do not have permission to access ${requiredRoute}`));
+      }
+      const report = await getContactLedgerReport({ contactId, roleScope, fromDate, toDate });
+      return res.status(200).json(report);
+    } catch (error) {
+      return next(error);
+    }
+  },
+);
+
+reportsRouter.get(
+  '/contact-balances',
+  requireAnyRoutePermission([
+    'customerBalances24',
+    'supplierBalances24',
+    'partyBalances24',
+    'customerList24',
+  ]),
+  validateZod(contactBalancesQuerySchema, 'query'),
+  async (req, res, next) => {
+    try {
+      const report = await getContactBalancesSummaryReport(
+        req.query as z.infer<typeof contactBalancesQuerySchema>,
+      );
+      res.status(200).json(report);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+reportsRouter.get(
+  '/employee-ledger',
+  requireRoutePermission('employeeLedger24'),
+  validateZod(employeeLedgerQuerySchema, 'query'),
+  async (req, res, next) => {
+    try {
+      const report = await getEmployeeLedgerReport(
+        req.query as { employeeId?: string; fromDate?: string; toDate?: string },
+      );
+      res.status(200).json(report);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+reportsRouter.get(
+  '/stock',
+  requireAnyRoutePermission(['stockReport', 'productList24']),
+  validateZod(stockReportQuerySchema, 'query'),
+  async (req, res, next) => {
+    try {
+      const report = await getStockReport(
+        req.query as { asOfDate?: string; category?: string; search?: string },
+      );
+      res.status(200).json(report);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+reportsRouter.get(
+  '/product-ledger',
+  requireRoutePermission('productLedger24'),
+  validateZod(productLedgerQuerySchema, 'query'),
+  async (req, res, next) => {
+    try {
+      const report = await getProductLedgerReport(
+        req.query as { productId: string; fromDate?: string; toDate?: string },
+      );
+      res.status(200).json(report);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+reportsRouter.get(
+  '/sales-summary',
+  requireRoutePermission('salesReport24'),
+  validateZod(salesSummaryQuerySchema, 'query'),
+  async (req, res, next) => {
+    try {
+      const report = await getSalesSummaryReport(
+        req.query as z.infer<typeof salesSummaryQuerySchema>,
+      );
+      res.status(200).json(report);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+reportsRouter.get(
+  '/purchase-summary',
+  requireRoutePermission('purchaseReport24'),
+  validateZod(purchaseSummaryQuerySchema, 'query'),
+  async (req, res, next) => {
+    try {
+      const report = await getPurchaseSummaryReport(
+        req.query as z.infer<typeof purchaseSummaryQuerySchema>,
+      );
+      res.status(200).json(report);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+reportsRouter.get(
+  '/recovery',
+  requireRoutePermission('recovery24'),
+  validateZod(recoveryQuerySchema, 'query'),
+  async (req, res, next) => {
+    try {
+      const report = await getRecoveryReport(
+        req.query as { fromDate?: string; toDate?: string; contactId?: string },
+      );
+      res.status(200).json(report);
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+reportsRouter.get(
+  '/expenses-detail',
+  requireRoutePermission('expenseDetail24'),
+  validateZod(expensesDetailQuerySchema, 'query'),
+  async (req, res, next) => {
+    try {
+      const report = await getExpensesDetailReport(
+        req.query as { fromDate?: string; toDate?: string; accountCode?: string },
+      );
+      res.status(200).json(report);
+    } catch (error) {
+      next(error);
+    }
+  },
+);

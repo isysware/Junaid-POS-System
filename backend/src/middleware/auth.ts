@@ -166,7 +166,6 @@ export function requireRoutePermission(routeId: RouteId) {
   };
 }
 
-
 export function requireAnyRoutePermission(routeIds: ReadonlyArray<RouteId>) {
   return async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
     try {

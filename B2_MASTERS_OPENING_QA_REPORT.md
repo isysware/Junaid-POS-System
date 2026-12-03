@@ -45,7 +45,7 @@
 | `npx.cmd prisma validate` (`backend/`) | Schema validation | **PASSED** (`exit 0`) |
 | `npm.cmd run typecheck && lint && build && test` (root) | `@isysware/shared` + `@isysware/frontend` (**15 / 15** files, **59 / 59** tests) | **PASSED** (`exit 0`) |
 | `npx.cmd prisma migrate deploy` on isolated `erp_pre_b2.db` copy | `20261203084000_b2_journal_immutability` upgrade | **PASSED** (`exit 0`) |
-| `npx.cmd prisma migrate deploy` on live `backend/prisma/erp.db` | Held open by owner's desktop `DB Browser for SQLite` | **DEFERRED** (`database is locked`, not killed) |
+| `npx.cmd prisma migrate deploy` on live `backend/prisma/erp.db` | Applied `20261203084000_b2_journal_immutability`; `prisma migrate status` -> `Database schema is up to date!`; `PRAGMA integrity_check = ok`; `PRAGMA foreign_key_check = []`; `14` triggers verified; `SMOKE_HEALTH=200 SMOKE_BOOTSTRAP=200` | **PASSED** (`exit 0`) |
 
 ---
 

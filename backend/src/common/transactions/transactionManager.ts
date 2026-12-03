@@ -1,15 +1,72 @@
 import crypto from 'node:crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { prisma as defaultPrisma } from '../../lib/prisma';
-import { conflictError, validationError } from '../errors/AppError';
+import { AppError, conflictError, validationError } from '../errors/AppError';
 import { assertBalancedJournalLines, toDbPaisa } from '../precision/money';
 
 export type PrismaTx = Prisma.TransactionClient;
 
 let writeChain: Promise<unknown> = Promise.resolve();
+let activeReaders = 0;
+let pendingWriters = 0;
+let readerWaiters: Array<() => void> = [];
+let writerWaiters: Array<() => void> = [];
+let maintenanceActive = false;
 
-function serializeSqliteWrite<T>(task: () => Promise<T>): Promise<T> {
-  const next = writeChain.then(task, task);
+export function isMaintenanceMode(): boolean {
+  return maintenanceActive;
+}
+
+export function setMaintenanceMode(enabled: boolean): void {
+  maintenanceActive = enabled;
+}
+
+async function acquireReadLock(): Promise<void> {
+  while (pendingWriters > 0) {
+    await new Promise<void>((resolve) => readerWaiters.push(resolve));
+  }
+  activeReaders += 1;
+}
+
+function releaseReadLock(): void {
+  activeReaders = Math.max(0, activeReaders - 1);
+  if (activeReaders === 0 && writerWaiters.length > 0) {
+    const waiters = writerWaiters;
+    writerWaiters = [];
+    for (const w of waiters) w();
+  }
+}
+
+export async function runConsistentRead<T>(task: () => Promise<T>): Promise<T> {
+  await acquireReadLock();
+  try {
+    return await task();
+  } finally {
+    releaseReadLock();
+  }
+}
+
+function serializeSqliteWrite<T>(task: () => Promise<T>, bypassMaintenance = false): Promise<T> {
+  const run = async () => {
+    if (maintenanceActive && !bypassMaintenance) {
+      throw new AppError(503, 'CONFLICT', 'System is temporarily in restore maintenance mode');
+    }
+    pendingWriters += 1;
+    try {
+      while (activeReaders > 0) {
+        await new Promise<void>((resolve) => writerWaiters.push(resolve));
+      }
+      return await task();
+    } finally {
+      pendingWriters = Math.max(0, pendingWriters - 1);
+      if (pendingWriters === 0 && readerWaiters.length > 0) {
+        const waiters = readerWaiters;
+        readerWaiters = [];
+        for (const r of waiters) r();
+      }
+    }
+  };
+  const next = writeChain.then(run, run);
   writeChain = next.catch(() => undefined);
   return next;
 }

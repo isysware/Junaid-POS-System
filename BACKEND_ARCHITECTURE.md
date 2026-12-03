@@ -127,3 +127,17 @@ E:\Projects\Crockery Store\
 - `/api/products` (`productsRouter`) — Products (`BT-101+`), Package Sizes, & Atomic Bulk Import
 - `/api/accounts` (`accountsRouter`) — Chart of Accounts (`DEFAULT_COA` + `POSTED`-journal derived balances)
 - `/api/opening-balances` (`openingBalancesRouter`) — Opening Contact, Opening Stock (FIFO), & Opening Cash/Bank
+
+## 6. B3 Business Modules Mounted (`backend/src/app.ts`)
+- `/api/inventory` (`inventoryRouter`) — Inventory Summary, Movements, FIFO Layers & Stock Events (`foc_in`, `expiry`, `breakage`)
+- `/api/purchases` (`purchasesRouter`) — Purchases, Supplier Invoice Refs, & Purchase Returns
+
+## 7. B4 Business Modules Mounted (`backend/src/app.ts`)
+- `/api/sales` (`salesRouter`) — Paid/Credit/Retail/Wholesale Sales, COGS, & Resellable/Damaged Sales Returns
+
+## 8. B5 Business Modules Mounted (`backend/src/app.ts`)
+- `/api/payments` (`paymentsRouter`) — Recoveries, Payments, Advances, Expenses, Staff Salaries & Set-offs
+- `/api/vouchers` (`vouchersRouter`) — Vouchers (`JV/CPV/CRV/BPV/BRV`), Account Transfers, Other Income, Owner Capital & Reversals
+
+## 9. B6 Business Modules Mounted (`backend/src/app.ts`)
+- `/api/reports` (`reportsRouter`) — Read-only snapshot-consistent Reporting & Ledgers (`/dashboard`, `/trial-balance`, `/profit-loss`, `/balance-sheet`, `/general-ledger`, `/cash-book`, `/daily-transactions`, `/contact-ledger`, `/contact-balances`, `/employee-ledger`, `/stock`, `/product-ledger`, `/sales-summary`, `/purchase-summary`, `/recovery`, `/expenses-detail`)

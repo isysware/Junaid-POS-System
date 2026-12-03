@@ -11,16 +11,24 @@ import { errorHandler } from './middleware/errorHandler';
 import { notFound } from './middleware/notFound';
 import { accountsRouter } from './modules/accounts/accounts.routes';
 import { auditRouter } from './modules/audit/audit.routes';
+import { backupRouter } from './modules/backup/backup.routes';
 import { createAuthRouter } from './modules/auth/auth.routes';
 import { contactsRouter } from './modules/contacts/contacts.routes';
+import { dayEndRouter } from './modules/day-end/dayEnd.routes';
 import { employeesRouter } from './modules/employees/employees.routes';
 import { healthRouter } from './modules/health/health.routes';
+import { inventoryRouter } from './modules/inventory/inventory.routes';
 import { openingBalancesRouter } from './modules/opening-balances/openingBalances.routes';
+import { paymentsRouter } from './modules/payments/payments.routes';
 import { permissionsRouter } from './modules/permissions/permissions.routes';
 import { productsRouter } from './modules/products/products.routes';
+import { purchasesRouter } from './modules/purchases/purchases.routes';
+import { reportsRouter } from './modules/reports/reports.routes';
+import { salesRouter } from './modules/sales/sales.routes';
 import { systemRouter } from './modules/system/system.routes';
 import { unitsRouter } from './modules/units/units.routes';
 import { usersRouter } from './modules/users/users.routes';
+import { vouchersRouter } from './modules/vouchers/vouchers.routes';
 import { rootRouter } from './route/root.routes';
 
 const swaggerSpec = swaggerJsdoc({
@@ -97,6 +105,14 @@ export function createApp(options: CreateAppOptions = {}): Express {
   application.use('/api/products', productsRouter);
   application.use('/api/accounts', accountsRouter);
   application.use('/api/opening-balances', openingBalancesRouter);
+  application.use('/api/inventory', inventoryRouter);
+  application.use('/api/purchases', purchasesRouter);
+  application.use('/api/sales', salesRouter);
+  application.use('/api/payments', paymentsRouter);
+  application.use('/api/vouchers', vouchersRouter);
+  application.use('/api/reports', reportsRouter);
+  application.use('/api/day-end', dayEndRouter);
+  application.use('/api/backups', backupRouter);
 
   application.use(notFound);
   application.use(errorHandler);

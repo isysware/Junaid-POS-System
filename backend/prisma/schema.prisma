@@ -617,34 +617,40 @@ model ExpenseRecord {
 }
 
 model DayClosing {
-  id               String   @id @default(cuid())
-  closedDate       String   @unique
-  nextBusinessDate String
-  salesCount       Int      @default(0)
-  purchasesCount   Int      @default(0)
-  returnsCount     Int      @default(0)
-  voucherCount     Int      @default(0)
-  closedByUserId   String
-  closedByName     String
-  closedAt         DateTime @default(now())
-  autoBackupStatus String   @default("skipped")
-  autoBackupError  String?
-  closedBy         User     @relation("DayClosingActor", fields: [closedByUserId], references: [id], onDelete: Restrict)
+  id                String   @id @default(cuid())
+  closedDate        String   @unique
+  nextBusinessDate  String
+  salesCount        Int      @default(0)
+  purchasesCount    Int      @default(0)
+  returnsCount      Int      @default(0)
+  voucherCount      Int      @default(0)
+  expectedCashPaisa BigInt?
+  actualCashPaisa   BigInt?
+  variancePaisa     BigInt?
+  varianceReason    String?
+  closedByUserId    String
+  closedByName      String
+  closedAt          DateTime @default(now())
+  autoBackupStatus  String   @default("skipped")
+  autoBackupError   String?
+  closedBy          User     @relation("DayClosingActor", fields: [closedByUserId], references: [id], onDelete: Restrict)
 
   accounts DayClosingAccount[]
 }
 
 model DayClosingAccount {
-  id           String       @id @default(cuid())
-  dayClosingId String
-  accountCode  String
-  accountName  String
-  openingPaisa BigInt
+  id            String       @id @default(cuid())
+  dayClosingId  String
+  accountCode   String
+  accountName   String
+  openingPaisa  BigInt
   receivedPaisa BigInt
-  paidPaisa    BigInt
-  closingPaisa BigInt
-  dayClosing   DayClosing   @relation(fields: [dayClosingId], references: [id], onDelete: Restrict)
-  account      ChartAccount @relation(fields: [accountCode], references: [code], onDelete: Restrict)
+  paidPaisa     BigInt
+  closingPaisa  BigInt
+  actualPaisa   BigInt?
+  variancePaisa BigInt?
+  dayClosing    DayClosing   @relation(fields: [dayClosingId], references: [id], onDelete: Restrict)
+  account       ChartAccount @relation(fields: [accountCode], references: [code], onDelete: Restrict)
 
   @@unique([dayClosingId, accountCode])
 }
