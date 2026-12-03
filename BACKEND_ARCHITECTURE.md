@@ -119,3 +119,11 @@ E:\Projects\Crockery Store\
 - **Development DB:** `E:\Projects\Crockery Store\backend\prisma\erp.db` (resolved deterministically from `DATABASE_URL="file:./erp.db"` relative to `prisma/`).
 - **Automated Test DBs:** Ephemeral SQLite files under `os.tmpdir()` created per Jest run/worker and removed in teardown.
 - **Future Electron Production DB:** Set `DATABASE_URL="file:<writable_userData_dir>/Database/trading_erp.sqlite"` outside `app.asar`, and ensure Prisma SQLite query engine binary (`node_modules/.prisma/client/*.dll.node`) is unpacked (`asarUnpack`) during `electron-builder` NSIS packaging in Phase E1/R1.
+
+## 5. B2 Business Modules Mounted (`backend/src/app.ts`)
+- `/api/contacts` (`contactsRouter`) — Canonical Contacts (Customers, Suppliers, Dual-Role Parties)
+- `/api/employees` (`employeesRouter`) — Employees & Salary Configuration
+- `/api/units` (`unitsRouter`) — Unit Settings (`ALL_UNITS` / active product unit protection)
+- `/api/products` (`productsRouter`) — Products (`BT-101+`), Package Sizes, & Atomic Bulk Import
+- `/api/accounts` (`accountsRouter`) — Chart of Accounts (`DEFAULT_COA` + `POSTED`-journal derived balances)
+- `/api/opening-balances` (`openingBalancesRouter`) — Opening Contact, Opening Stock (FIFO), & Opening Cash/Bank

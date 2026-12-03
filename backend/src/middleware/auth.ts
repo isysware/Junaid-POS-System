@@ -165,3 +165,41 @@ export function requireRoutePermission(routeId: RouteId) {
     }
   };
 }
+
+
+export function requireAnyRoutePermission(routeIds: ReadonlyArray<RouteId>) {
+  return async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
+    try {
+      if (!req.auth) {
+        next(unauthorizedError('auth.tokenRequired'));
+        return;
+      }
+
+      const allowed = routeIds.some((id) => isRouteAllowed(req.auth!, id));
+      if (!allowed) {
+        await recordAudit(prisma, {
+          actorUserId: req.auth.userId,
+          actorUsername: req.auth.username,
+          actorDisplayName: req.auth.displayName,
+          action: 'AUTHZ_DENIED',
+          entityType: 'RoutePermission',
+          entityId: routeIds.join(','),
+          outcome: 'DENIED',
+          metadata: {
+            requiredAnyRoute: routeIds,
+            method: req.method,
+            path: req.originalUrl,
+          },
+          ipAddress: req.ip ?? null,
+          requestId: extractRequestId(req),
+        });
+        next(forbiddenError('common.accessDenied'));
+        return;
+      }
+
+      next();
+    } catch (err) {
+      next(err);
+    }
+  };
+}

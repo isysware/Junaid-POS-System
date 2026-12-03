@@ -1,7 +1,7 @@
 # Mock Data Removal Tracker
 
 **Project:** Junaid POS System — iSysware Trading ERP  
-**Last Updated:** 2026-12-02 (Batch B1 Completed)
+**Last Updated:** 2026-12-03 (Batch D1 Completed)
 
 This tracker records every temporary mock dependency, dummy seed source, real backend replacement status, frontend integration status, and production verification state across batches **B0.2 → B1 → D1 → E1 → R1**.
 
@@ -13,10 +13,10 @@ This tracker records every temporary mock dependency, dummy seed source, real ba
 | **Security & Operation Audit Trail** | Not persisted in IndexedDB demo | **Implemented in B1** (`AuditLog` table + SQLite append-only triggers + `GET /api/audit` + automatic secret redaction) | Deferred to integration phase (**E1**) | **Clean:** `0` audit rows on fresh DB | `backend/tests/audit.test.ts` |
 | **System Settings & Company Profile** | `WorkspaceSettings` in IndexedDB `isysware_erp_demo_v1` | **Implemented in B1** (`WorkspaceConfig` table, `GET /api/system/bootstrap`, `GET /api/system/settings`, `PUT /api/system/language`, `PUT /api/system/company`) | Deferred to integration phase (**E1**); owner browser IndexedDB & Company Profile preserved untouched | **Clean:** Neutral `iSysware Trading ERP` config, blank address/phone/email/logo, `isOwnerInitialized: false` | `backend/tests/foundation.test.ts`, `backend/tests/mockDataPrevention.test.ts` |
 | **Health & Readiness** | Browser-only demo mode | **Implemented in B1** (`GET /health`, `GET /api/health` executing live SQLite `SELECT 1` & owner readiness check; returns `503` on failure) | Deferred to integration phase (**E1**) | **Clean:** No fake-ready status | `backend/tests/health.test.ts`, `backend/tests/foundation.test.ts` |
-| **Master Accounts (Contacts, Employees, Products, Units)** | `MockErpService` in `frontend/src/mocks/mockErpService.ts` | **Pending (Prompt 02 — D1 & Domain Batches)** | Temporary `MockErpService` active | Not yet in SQLite schema | Scheduled for D1+ |
-| **Chart of Accounts (31 Accounts), Opening Balances, Journals** | `DEFAULT_COA` in `shared/src/constants/accounts.ts`, `MockErpService` | **Pending (Prompt 02 — D1)** (Will seed 31 `DEFAULT_COA` accounts at `0` balance only) | Temporary `MockErpService` active | Not yet in SQLite schema | Scheduled for D1+ |
-| **Purchases, Sales, Returns, FIFO, Payments, Reports, Day End** | `MockErpService` + `shared/src/calculations/*` | **Pending (D1 & Domain Batches)** (Precision & transaction infrastructure prepared in B1) | Temporary `MockErpService` active | Not yet in SQLite schema | Scheduled for D1+ |
-| **Backup & Restore (SQLite Online Backup)** | `demoBackupArchive.ts` (JSON IndexedDB archive) | **Pending (D1 / E1)** | Temporary JSON demo backup active | Local SQLite backup API planned for D1/E1 | Pre-B1 backup verified via `VACUUM INTO` |
+| **Master Accounts (Contacts, Employees, Products, Units)** | `MockErpService` in `frontend/src/mocks/mockErpService.ts` | **D1 Schema Ready** (`Contact`, `Employee`, `Product`, `UnitSetting`, `SequenceCounter`); APIs scheduled for **B2** | Temporary `MockErpService` active | **Clean in SQLite:** `1` `UnitSetting` (`all`), `product_sku = 100` (`BT-101`), `0` contacts/employees/products | `backend/tests/d1Database.test.ts`, `backend/tests/mockDataPrevention.test.ts` |
+| **Chart of Accounts (31 Accounts), Opening Balances, Journals** | `DEFAULT_COA` in `shared/src/constants/accounts.ts`, `MockErpService` | **D1 Schema & Init Ready** (`ChartAccount`, `JournalEntry`, `JournalLine` + `DRAFT -> POSTED` balance triggers); APIs scheduled for **B2/B5** | Temporary `MockErpService` active | **Clean in SQLite:** `31` `DEFAULT_COA` accounts initialized at `0` balance; `0` journals/lines | `backend/tests/d1Database.test.ts` (TB/P&L/BS `0` reconciliation) |
+| **Purchases, Sales, Returns, FIFO, Payments, Reports, Day End** | `MockErpService` + `shared/src/calculations/*` | **D1 Schema Ready** (`TradeDocument`, `TradeDocumentLine`, `ReturnEvent`, `ReturnLine`, `FifoLayer`, `FifoAllocation`, `InventoryMovement`, `SettlementRecord`, `StaffSalaryAccrual`, `ExpenseRecord`, `DayClosing`, `DayClosingAccount`); APIs scheduled for **B3–B6** | Temporary `MockErpService` active | **Clean in SQLite:** `0` documents, layers, movements, settlements, or closings | `backend/tests/d1Database.test.ts` |
+| **Backup & Restore (SQLite Online Backup)** | `demoBackupArchive.ts` (JSON IndexedDB archive) | **D1 Schema Ready** (`BackupHistory`); APIs scheduled for **B7** | Temporary JSON demo backup active | **Clean in SQLite:** `0` backup history rows; `VACUUM INTO` verified in tests | `backend/tests/d1UpgradeAndBackup.test.ts` |
 
 ---
 
@@ -26,3 +26,4 @@ This tracker records every temporary mock dependency, dummy seed source, real ba
 - [x] No automatic migration of browser IndexedDB records into SQLite.
 - [x] Owner's existing browser Company Profile and IndexedDB workspace left completely untouched.
 - [x] Automated test suites (`tests/*.test.ts`) isolated inside temporary `os.tmpdir()` SQLite files; zero test fixtures imported by `backend/src/`.
+- [x] B2 verification (`2026-12-03`): `erp.db` remains untouched with zero mock business records; all B2 test fixtures run strictly inside `os.tmpdir()`.

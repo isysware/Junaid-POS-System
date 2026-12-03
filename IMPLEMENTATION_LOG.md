@@ -466,3 +466,48 @@
 - **Shared + Frontend (`E:\Projects\Crockery Store`):** `npm.cmd ci` (`0`), `npm.cmd run typecheck` (`0`), `npm.cmd run lint` (`0`), `npm.cmd run build` (`0`, `1911` modules), `npm.cmd test` (**15 / 15 files, 59 / 59 tests passed**).
 - **Documentation Added/Updated:** [BACKEND_ARCHITECTURE.md](file:///e:/Projects/Crockery%20Store/BACKEND_ARCHITECTURE.md), [B1_BACKEND_QA_REPORT.md](file:///e:/Projects/Crockery%20Store/B1_BACKEND_QA_REPORT.md), [MOCK_DATA_REMOVAL_TRACKER.md](file:///e:/Projects/Crockery%20Store/MOCK_DATA_REMOVAL_TRACKER.md), [backend/README.md](file:///e:/Projects/Crockery%20Store/backend/README.md), and [README.md](file:///e:/Projects/Crockery%20Store/README.md).
 - **Next Batch (Awaiting Owner Authorization):** **Prompt 02 — D1** (Complete ERP SQLite schema, 31 default Chart of Accounts at `0` balance, and domain repositories).
+
+---
+
+## Batch D1 — Complete SQLite Database Architecture, Schema, Migrations & Data Integrity (2026-12-03)
+
+### Pre-D1 Backup & Migration
+- Created consistent pre-D1 SQLite backup `Backups/pre_d1_backup_20261203/erp_pre_d1.db` via `VACUUM INTO` (`PRAGMA integrity_check = ok`) and archived `prisma/schema.prisma` + `prisma/migrations`.
+- Extended `backend/prisma/schema.prisma` with all 20 new ERP domain tables alongside the 8 preserved B1 tables (`29` SQLite tables total including `_prisma_migrations`, `102` indexes, `13` triggers, `0` views).
+- Generated and verified versioned migration `backend/prisma/migrations/20261203080054_d1_erp_schema/migration.sql` on both an isolated B1-to-D1 upgrade copy and a fresh database before deploying to `backend/prisma/erp.db`.
+- Recreated `User_single_protected_owner_idx` after Prisma's `User` table reconstruction and added per-supplier purchase ref partial unique indexes (`TradeDocument_supplier_ext_ref_uq`, `TradeDocument_supplier_sys_ref_uq`) plus SQLite triggers for `JournalEntry` `DRAFT -> POSTED` balance enforcement, `JournalLine` validation/immutability, `Product` non-negative prices, `FifoLayer` non-negative values, and `SettlementRecord` positive amounts.
+
+### Precision, Initialization & Helpers
+- Mapped all `*Paisa` monetary columns to Prisma **`BigInt`** (64-bit SQLite `INTEGER`) with validated `toDbPaisa`, `fromDbPaisa`, and `sumBigIntPaisa` helpers in `backend/src/common/precision/money.ts` (`±100_000_000_000_000` safe bounds), and lossless decimal `TEXT` strings for quantities/rates/factors.
+- Added `createPostedJournalEntry()` (`DRAFT -> lines -> POSTED` lifecycle inside `prisma.$transaction`) in `backend/src/common/transactions/transactionManager.ts`.
+- Updated `ensureSystemInitialized()` in `backend/src/lib/prisma.ts` to idempotently initialize strictly the 31 tax-free `DEFAULT_COA` accounts (`6000` parent group header non-postable, 30 leaf accounts postable, `0` balances), default `UnitSetting` (`mode: 'all'`, 36 `ALL_UNITS`), and 9 initial `SequenceCounter` keys (`product_sku: 100` -> `BT-101`), with zero mock business records and without overwriting existing `WorkspaceConfig` or users.
+
+### Verification Summary
+- **Backend (`backend/`):** `npx.cmd prisma validate` (`0`), `npx.cmd prisma migrate deploy` (`0`), `npx.cmd prisma migrate status` (`0`), `npm.cmd run typecheck` (`0`), `npm.cmd run lint` (`0`), `npm.cmd run build` (`0`), `npm.cmd test` (**11 / 11 suites, 37 / 37 tests passed** including new `d1Database.test.ts` and `d1UpgradeAndBackup.test.ts`), and compiled server smoke check (`200` on `/api/health`, `PRAGMA integrity_check = ok`, `PRAGMA foreign_key_check = []`).
+- **Shared + Frontend (`E:\Projects\Crockery Store`):** `npm.cmd run typecheck` (`0`), `npm.cmd run lint` (`0`), `npm.cmd run build` (`0`, `1911` modules), `npm.cmd test` (**15 / 15 files, 59 / 59 tests passed**).
+- **Documentation Added/Updated:** [DATABASE_SCHEMA.md](file:///e:/Projects/Crockery%20Store/DATABASE_SCHEMA.md), [DATABASE_RELATIONSHIPS.md](file:///e:/Projects/Crockery%20Store/DATABASE_RELATIONSHIPS.md), [REPORT_DATA_SOURCE_MAP.md](file:///e:/Projects/Crockery%20Store/REPORT_DATA_SOURCE_MAP.md), [D1_DATABASE_QA_REPORT.md](file:///e:/Projects/Crockery%20Store/D1_DATABASE_QA_REPORT.md), and [MOCK_DATA_REMOVAL_TRACKER.md](file:///e:/Projects/Crockery%20Store/MOCK_DATA_REMOVAL_TRACKER.md).
+- **Next Batch (Awaiting Owner Authorization):** **Prompt 03 — B2: Masters & Opening Balances**.
+
+---
+
+## Batch B2 — Master Accounts, Products, Units, Bulk Import & Opening Balances (2026-12-03)
+
+### Pre-B2 Backup & Trigger Hardening
+- Created consistent pre-B2 SQLite backup `Backups/pre_b2_backup_20261203/erp_pre_b2.db` via `VACUUM INTO` (`PRAGMA integrity_check = ok`).
+- Added migration `backend/prisma/migrations/20261203084000_b2_journal_immutability/migration.sql` introducing trigger `JournalEntry_prevent_posted_mutation` (`14` SQLite triggers total) to block reverting `POSTED`/`REVERSED` journal entries to `DRAFT` or mutating financial header metadata while preserving `POSTED -> REVERSED`.
+- Hardened `assertOpenBusinessDate` in `backend/src/common/transactions/transactionManager.ts` to also reject posting on dates locked by `DayClosing`.
+
+### Implemented Business Modules (`backend/src/modules/`)
+- **Contacts (`contacts/`):** `GET/POST/PUT/PATCH/DELETE /api/contacts` with Pakistani phone normalization (`03XXXXXXXXX`), `C-001+` auto-codes, canonical single-contact dual-role confirmation (`needs_dual_role_confirmation`), and `hasActivity`/ledger delete guards.
+- **Employees (`employees/`):** `GET/POST/PUT/PATCH/DELETE /api/employees` with `EMP-001+` auto-codes, salary config without auto-journals, and `User.linkedEmployeeId` delete protection.
+- **Units (`units/`):** `GET/PUT /api/units` preserving 36 `ALL_UNITS` and blocking disabling any unit actively used by a product.
+- **Products & Bulk Import (`products/`):** `GET/POST/PUT/PATCH/DELETE /api/products` and `POST /api/products/bulk-import` with `BT-101+` SKU numbering, unique barcode enforcement, immutable base `unit`/`measureCategory`, single-count `packRatios`, and atomic all-or-nothing bulk import (`openingQty > 0` creating `FifoLayer` + `InventoryMovement` + `Opening` journal `Dr 1200 / Cr 3000`).
+- **Chart of Accounts (`accounts/`):** `GET/POST/PUT /api/accounts` deriving `balancePaisa` from `POSTED` journal lines, protecting `isProtectedControl` accounts & `'6000'` header, locking classification on edit, and blocking deactivation with non-zero balance.
+- **Opening Balances (`opening-balances/`):** `GET /api/opening-balances`, `POST /contact`, `POST /stock`, `POST /cash` supporting Customer (`1100`/`2010`), Supplier (`2000`/`1110`), Dual-role Party (no silent netting), fractional Stock (`1.125 Kg` FIFO + `Dr 1200 / Cr 3000`), and Cash/Bank (`Dr <account> / Cr 3000`).
+
+### Verification Summary
+- **Backend (`backend/`):** `npm.cmd test` (**13 / 13 suites, 45 / 45 tests passed** including `b2Masters.test.ts` and `b2OpeningReconciliation.test.ts`), `npm.cmd run typecheck` (`0`), `npm.cmd run lint` (`0`), `npm.cmd run build` (`0`), `npx.cmd prisma validate` (`0`).
+- **Shared + Frontend (`E:\Projects\Crockery Store`):** `npm.cmd run typecheck` (`0`), `npm.cmd run lint` (`0`), `npm.cmd run build` (`0`, `1911` modules), `npm.cmd test` (**15 / 15 files, 59 / 59 tests passed**).
+- **Dev DB Note:** `20261203084000_b2_journal_immutability` passed `prisma migrate deploy` on an isolated copy of `erp_pre_b2.db` and across all Jest suites; deploying to live `backend/prisma/erp.db` awaits closing the owner's `DB Browser for SQLite` window (`database is locked`).
+- **Documentation Added/Updated:** [B2_MASTERS_OPENING_QA_REPORT.md](file:///e:/Projects/Crockery%20Store/B2_MASTERS_OPENING_QA_REPORT.md), [DATABASE_SCHEMA.md](file:///e:/Projects/Crockery%20Store/DATABASE_SCHEMA.md), [BACKEND_ARCHITECTURE.md](file:///e:/Projects/Crockery%20Store/BACKEND_ARCHITECTURE.md), [MOCK_DATA_REMOVAL_TRACKER.md](file:///e:/Projects/Crockery%20Store/MOCK_DATA_REMOVAL_TRACKER.md).
+- **Next Batch (Awaiting Owner Authorization):** **Prompt 04 — B3: Purchases, Stock Returns, Stock Events (FOC/Expiry/Breakage) & Sales**.

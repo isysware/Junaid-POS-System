@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { prisma as defaultPrisma } from '../../lib/prisma';
 import { conflictError, validationError } from '../errors/AppError';
+import { assertBalancedJournalLines, toDbPaisa } from '../precision/money';
 
 export type PrismaTx = Prisma.TransactionClient;
 
@@ -180,4 +181,88 @@ export async function assertOpenBusinessDate(tx: PrismaTx, dateStr: string): Pro
   if (config && dateStr > config.businessDate) {
     throw validationError('validation.futureDateNotAllowed');
   }
+  const closedDay = await tx.dayClosing.findFirst({
+    where: { closedDate: { gte: dateStr } },
+    select: { closedDate: true },
+  });
+  if (closedDay) {
+    throw conflictError(
+      `Business date ${dateStr} is locked by Day End closing on ${closedDay.closedDate}`,
+    );
+  }
+}
+
+
+export interface CreatePostedJournalInput {
+  ref: string;
+  businessDate: string;
+  entryType: string;
+  description: string;
+  contactId?: string | null;
+  employeeId?: string | null;
+  sourceType?: string | null;
+  sourceId?: string | null;
+  reversalOfEntryId?: string | null;
+  actorUserId: string;
+  actorName: string;
+  lines: ReadonlyArray<{
+    accountCode: string;
+    debitPaisa: number;
+    creditPaisa: number;
+    contactId?: string | null;
+    employeeId?: string | null;
+    note?: string;
+  }>;
+}
+
+/**
+ * Persists a balanced journal entry using the database-enforced
+ * DRAFT -> lines -> POSTED lifecycle inside an existing transaction.
+ */
+export async function createPostedJournalEntry(
+  tx: PrismaTx,
+  input: CreatePostedJournalInput,
+) {
+  assertBalancedJournalLines(input.lines);
+
+  const draft = await tx.journalEntry.create({
+    data: {
+      ref: input.ref,
+      businessDate: input.businessDate,
+      entryType: input.entryType,
+      status: 'DRAFT',
+      description: input.description,
+      contactId: input.contactId ?? null,
+      employeeId: input.employeeId ?? null,
+      sourceType: input.sourceType ?? null,
+      sourceId: input.sourceId ?? null,
+      reversalOfEntryId: input.reversalOfEntryId ?? null,
+      actorUserId: input.actorUserId,
+      actorName: input.actorName,
+    },
+  });
+
+  for (let i = 0; i < input.lines.length; i++) {
+    const line = input.lines[i]!;
+    await tx.journalLine.create({
+      data: {
+        entryId: draft.id,
+        lineIndex: i,
+        accountCode: line.accountCode,
+        debitPaisa: toDbPaisa(line.debitPaisa, `line[${i}].debit`),
+        creditPaisa: toDbPaisa(line.creditPaisa, `line[${i}].credit`),
+        contactId: line.contactId ?? null,
+        employeeId: line.employeeId ?? null,
+        note: line.note ?? '',
+      },
+    });
+  }
+
+  return tx.journalEntry.update({
+    where: { id: draft.id },
+    data: { status: 'POSTED' },
+    include: {
+      lines: { orderBy: { lineIndex: 'asc' } },
+    },
+  });
 }

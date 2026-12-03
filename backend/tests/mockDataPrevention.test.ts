@@ -27,7 +27,7 @@ describe('Zero mock business data & no hardcoded credentials policy', () => {
     await disconnectPrisma();
   });
 
-  it('initializes fresh database with neutral system config and zero business or dummy user rows', async () => {
+  it('initializes fresh database with neutral system config, 31 COA, UnitSetting, and zero business or dummy user rows', async () => {
     const [
       userCount,
       permissionCount,
@@ -35,6 +35,12 @@ describe('Zero mock business data & no hardcoded credentials policy', () => {
       auditCount,
       idemCount,
       seqCount,
+      coaCount,
+      unitSettingCount,
+      contactCount,
+      productCount,
+      docCount,
+      journalCount,
       config,
     ] = await Promise.all([
       prisma.user.count(),
@@ -43,6 +49,12 @@ describe('Zero mock business data & no hardcoded credentials policy', () => {
       prisma.auditLog.count(),
       prisma.idempotencyRecord.count(),
       prisma.sequenceCounter.count(),
+      prisma.chartAccount.count(),
+      prisma.unitSetting.count(),
+      prisma.contact.count(),
+      prisma.product.count(),
+      prisma.tradeDocument.count(),
+      prisma.journalEntry.count(),
       prisma.workspaceConfig.findUniqueOrThrow({ where: { id: 'ws_default' } }),
     ]);
 
@@ -51,7 +63,13 @@ describe('Zero mock business data & no hardcoded credentials policy', () => {
     expect(sessionCount).toBe(0);
     expect(auditCount).toBe(0);
     expect(idemCount).toBe(0);
-    expect(seqCount).toBe(0);
+    expect(seqCount).toBe(9);
+    expect(coaCount).toBe(31);
+    expect(unitSettingCount).toBe(1);
+    expect(contactCount).toBe(0);
+    expect(productCount).toBe(0);
+    expect(docCount).toBe(0);
+    expect(journalCount).toBe(0);
 
     expect(config.isOwnerInitialized).toBe(false);
     expect(config.businessName).toBe('iSysware Trading ERP');

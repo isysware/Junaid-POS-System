@@ -1,6 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { env, resolveSqliteDatabaseUrl } from '../config/env';
-import { DEFAULT_TIMEZONE } from '../shared';
+import { ALL_UNITS, DEFAULT_COA, DEFAULT_TIMEZONE, type AccountType } from '../shared';
 import { logger } from './logger';
 
 const globalForPrisma = globalThis as unknown as {
@@ -50,9 +50,26 @@ export async function configureSqlitePragmas(client: PrismaClient = prisma): Pro
   await client.$queryRawUnsafe('PRAGMA busy_timeout = 5000;');
 }
 
+function getNormalBalance(type: AccountType): 'Debit' | 'Credit' {
+  return type === 'Asset' || type === 'COGS' || type === 'Expense' ? 'Debit' : 'Credit';
+}
+
+const INITIAL_SEQUENCES: ReadonlyArray<{ key: string; currentValue: number }> = [
+  { key: 'contact', currentValue: 0 },
+  { key: 'employee', currentValue: 0 },
+  { key: 'product_sku', currentValue: 100 }, // First product SKU = BT-101
+  { key: 'doc', currentValue: 0 },
+  { key: 'journal', currentValue: 0 },
+  { key: 'return', currentValue: 0 },
+  { key: 'settlement', currentValue: 0 },
+  { key: 'salary_accrual', currentValue: 0 },
+  { key: 'expense', currentValue: 0 },
+];
+
 /**
- * Ensures clean neutral system configuration rows exist without seeding
- * any mock business data or sample user accounts.
+ * Ensures clean neutral system configuration rows, the 31 approved tax-free
+ * DEFAULT_COA accounts, default UnitSetting, and initial sequence counters exist
+ * without seeding any mock business data or sample user accounts.
  */
 export async function ensureSystemInitialized(client: PrismaClient = prisma): Promise<void> {
   const today = getLocalIsoDate(DEFAULT_TIMEZONE);
@@ -80,10 +97,59 @@ export async function ensureSystemInitialized(client: PrismaClient = prisma): Pr
       },
     });
 
+    await tx.unitSetting.upsert({
+      where: { id: 'unit_settings_default' },
+      update: {},
+      create: {
+        id: 'unit_settings_default',
+        mode: 'all',
+        enabledUnitsJson: JSON.stringify(ALL_UNITS),
+      },
+    });
+
+    for (const acc of DEFAULT_COA) {
+      const parentCode = /^6-\d{3}$/.test(acc.code) ? '6000' : null;
+      const isPostable = acc.code !== '6000';
+      await tx.chartAccount.upsert({
+        where: { code: acc.code },
+        update: {},
+        create: {
+          code: acc.code,
+          name: acc.name,
+          nameUr: '',
+          type: acc.type,
+          subGroup: acc.subGroup,
+          normalBalance: getNormalBalance(acc.type),
+          parentCode,
+          isCashBank: acc.isCashBank,
+          isProtectedControl: acc.isProtectedControl,
+          isPostable,
+          active: true,
+        },
+      });
+    }
+
+    for (const seq of INITIAL_SEQUENCES) {
+      await tx.sequenceCounter.upsert({
+        where: { key: seq.key },
+        update: {},
+        create: {
+          key: seq.key,
+          currentValue: seq.currentValue,
+        },
+      });
+    }
+
     await tx.systemMetadata.upsert({
       where: { key: 'b1_foundation_version' },
       update: {},
       create: { key: 'b1_foundation_version', value: '1.0' },
+    });
+
+    await tx.systemMetadata.upsert({
+      where: { key: 'd1_schema_version' },
+      update: {},
+      create: { key: 'd1_schema_version', value: '1.0' },
     });
 
     await tx.systemMetadata.upsert({

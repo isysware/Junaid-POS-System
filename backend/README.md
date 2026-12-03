@@ -48,3 +48,9 @@ Offline Windows desktop ERP backend service built with **Node.js + TypeScript + 
 - `GET /api/users`, `POST /api/users`, `PUT /api/users/:id` — Protected owner user management
 - `PUT /api/users/:id/privileges`, `GET /api/permissions/catalog` — Protected owner RBAC management
 - `GET /api/audit` — Owner-only read-only audit log query
+- `GET/POST/PUT/PATCH/DELETE /api/contacts` — Canonical Contacts (Customers, Suppliers, Dual-Role Parties)
+- `GET/POST/PUT/PATCH/DELETE /api/employees` — Employees & Salary Configuration
+- `GET/PUT /api/units` — Unit Settings (`ALL_UNITS` / active product unit protection)
+- `GET/POST/PUT/PATCH/DELETE /api/products` & `POST /api/products/bulk-import` — Products (`BT-101+`), Package Sizes, & Atomic Bulk Import
+- `GET/POST/PUT /api/accounts` — Chart of Accounts (`DEFAULT_COA` + `POSTED`-journal derived balances)
+- `GET /api/opening-balances`, `POST /api/opening-balances/contact`, `POST /api/opening-balances/stock`, `POST /api/opening-balances/cash` — Opening Balances & Register

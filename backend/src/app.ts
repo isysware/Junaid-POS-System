@@ -9,11 +9,17 @@ import { env } from './config/env';
 import { logger } from './lib/logger';
 import { errorHandler } from './middleware/errorHandler';
 import { notFound } from './middleware/notFound';
+import { accountsRouter } from './modules/accounts/accounts.routes';
 import { auditRouter } from './modules/audit/audit.routes';
 import { createAuthRouter } from './modules/auth/auth.routes';
+import { contactsRouter } from './modules/contacts/contacts.routes';
+import { employeesRouter } from './modules/employees/employees.routes';
 import { healthRouter } from './modules/health/health.routes';
+import { openingBalancesRouter } from './modules/opening-balances/openingBalances.routes';
 import { permissionsRouter } from './modules/permissions/permissions.routes';
+import { productsRouter } from './modules/products/products.routes';
 import { systemRouter } from './modules/system/system.routes';
+import { unitsRouter } from './modules/units/units.routes';
 import { usersRouter } from './modules/users/users.routes';
 import { rootRouter } from './route/root.routes';
 
@@ -85,6 +91,12 @@ export function createApp(options: CreateAppOptions = {}): Express {
   application.use('/api/users', usersRouter);
   application.use('/api/permissions', permissionsRouter);
   application.use('/api/audit', auditRouter);
+  application.use('/api/contacts', contactsRouter);
+  application.use('/api/employees', employeesRouter);
+  application.use('/api/units', unitsRouter);
+  application.use('/api/products', productsRouter);
+  application.use('/api/accounts', accountsRouter);
+  application.use('/api/opening-balances', openingBalancesRouter);
 
   application.use(notFound);
   application.use(errorHandler);

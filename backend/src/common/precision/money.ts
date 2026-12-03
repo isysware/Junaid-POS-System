@@ -24,12 +24,45 @@ import {
 
 // Maximum supported safe integer monetary value (1 trillion PKR = 100 trillion paisa)
 export const MAX_SAFE_PAISA = 100_000_000_000_000;
+export const MAX_SAFE_PAISA_BIGINT = BigInt(MAX_SAFE_PAISA);
 
 export function assertSafePaisa(paisa: number, label = 'amount'): number {
   if (!Number.isSafeInteger(paisa) || Math.abs(paisa) > MAX_SAFE_PAISA) {
     throw new Error(`Unsafe or out-of-bounds paisa integer for ${label}: ${String(paisa)}`);
   }
   return paisa;
+}
+
+export function toDbPaisa(paisa: number | bigint, label = 'amount'): bigint {
+  if (typeof paisa === 'bigint') {
+    if (paisa < -MAX_SAFE_PAISA_BIGINT || paisa > MAX_SAFE_PAISA_BIGINT) {
+      throw new Error(`Out-of-bounds BigInt paisa for ${label}: ${paisa.toString()}`);
+    }
+    return paisa;
+  }
+  return BigInt(assertSafePaisa(paisa, label));
+}
+
+export function fromDbPaisa(paisa: bigint, label = 'amount'): number {
+  if (paisa < -MAX_SAFE_PAISA_BIGINT || paisa > MAX_SAFE_PAISA_BIGINT) {
+    throw new Error(`Database BigInt paisa exceeds safe JS bounds for ${label}: ${paisa.toString()}`);
+  }
+  const num = Number(paisa);
+  if (!Number.isSafeInteger(num)) {
+    throw new Error(`Database BigInt paisa is not a safe JS integer for ${label}: ${paisa.toString()}`);
+  }
+  return num;
+}
+
+export function sumBigIntPaisa(values: ReadonlyArray<bigint>, label = 'sum'): bigint {
+  let total = 0n;
+  for (const val of values) {
+    total += val;
+    if (total < -MAX_SAFE_PAISA_BIGINT || total > MAX_SAFE_PAISA_BIGINT) {
+      throw new Error(`Aggregate BigInt paisa overflow for ${label}: ${total.toString()}`);
+    }
+  }
+  return total;
 }
 
 export function assertBalancedJournalLines(
