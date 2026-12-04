@@ -1,13 +1,15 @@
 import * as React from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  composeLedgerNarration,
-  computeProfitAndLoss,
   formatPaisa,
+  type AccountLedgerReport,
   type AccountWithBalance,
   type Contact,
-  type JournalEntry,
-  type SettlementRecord,
+  type ExpensesDetailReport,
+  type ProfitAndLossReport,
+  type PurchaseSummaryReport,
+  type RecoveryReport,
+  type SalesSummaryReport,
   type TradeDocument,
 } from '@shared/index';
 import { erpService } from '@/services/erpService';
@@ -34,11 +36,13 @@ export function TradingReportsPage({ kind }: TradingReportsPageProps) {
   const businessDate = settings?.businessDate ?? new Date().toISOString().slice(0, 10);
 
   const [accounts, setAccounts] = React.useState<AccountWithBalance[]>([]);
-  const [journals, setJournals] = React.useState<JournalEntry[]>([]);
   const [contacts, setContacts] = React.useState<Contact[]>([]);
-  const [saleDocs, setSaleDocs] = React.useState<TradeDocument[]>([]);
-  const [purchaseDocs, setPurchaseDocs] = React.useState<TradeDocument[]>([]);
-  const [settlements, setSettlements] = React.useState<SettlementRecord[]>([]);
+  const [pnlReport, setPnlReport] = React.useState<ProfitAndLossReport | null>(null);
+  const [salesReport, setSalesReport] = React.useState<SalesSummaryReport | null>(null);
+  const [purchaseReport, setPurchaseReport] = React.useState<PurchaseSummaryReport | null>(null);
+  const [recoveryReport, setRecoveryReport] = React.useState<RecoveryReport | null>(null);
+  const [expenseReport, setExpenseReport] = React.useState<ExpensesDetailReport | null>(null);
+  const [expenseLedgerReport, setExpenseLedgerReport] = React.useState<AccountLedgerReport | null>(null);
   const [loading, setLoading] = React.useState(true);
 
   const [from, setFrom] = React.useState(businessDate);
@@ -65,33 +69,99 @@ export function TradingReportsPage({ kind }: TradingReportsPageProps) {
 
   React.useEffect(() => {
     let active = true;
-    setLoading(true);
-    Promise.all([
-      erpService.listAccounts(),
-      erpService.listJournalEntries(),
-      erpService.listContacts(),
-      erpService.listTradeDocuments('sale'),
-      erpService.listTradeDocuments('purchase'),
-      erpService.listSettlementRecords(),
-    ])
-      .then(([accRes, jRes, cRes, sRes, pRes, stRes]) => {
-        if (!active) return;
-        if (accRes.ok) setAccounts(accRes.data);
-        if (jRes.ok) setJournals(jRes.data);
-        if (cRes.ok) setContacts(cRes.data);
-        if (sRes.ok) setSaleDocs(sRes.data);
-        if (pRes.ok) setPurchaseDocs(pRes.data);
-        if (stRes.ok) setSettlements(stRes.data);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    Promise.all([erpService.listAccounts(), erpService.listContacts()]).then(([accRes, cRes]) => {
+      if (!active) return;
+      if (accRes.ok) setAccounts(accRes.data);
+      if (cRes.ok) setContacts(cRes.data);
+    });
     return () => {
       active = false;
     };
   }, []);
 
   const invalidDateRange = Boolean(kind !== 'customerList' && from && to && from > to);
+
+  React.useEffect(() => {
+    if (invalidDateRange) return;
+    let active = true;
+    setLoading(true);
+    const range = { fromDate: from || undefined, toDate: to || undefined };
+    let req: Promise<unknown>;
+    if (kind === 'profit') {
+      req = erpService.getProfitAndLossReport(range).then((res) => {
+        if (active && res.ok) setPnlReport(res.data);
+      });
+    } else if (kind === 'salesSummary') {
+      req = erpService
+        .getSalesSummaryReport({
+          ...range,
+          saleType: (saleTypeFilter as 'Retail' | 'Wholesale') || undefined,
+          contactId: contactFilter || undefined,
+          search: search.trim() || undefined,
+          page: 1,
+          pageSize: 200,
+        })
+        .then((res) => {
+          if (active && res.ok) setSalesReport(res.data);
+        });
+    } else if (kind === 'purchaseSummary') {
+      req = erpService
+        .getPurchaseSummaryReport({
+          ...range,
+          contactId: contactFilter || undefined,
+          search: search.trim() || undefined,
+          page: 1,
+          pageSize: 200,
+        })
+        .then((res) => {
+          if (active && res.ok) setPurchaseReport(res.data);
+        });
+    } else if (kind === 'recovery') {
+      req = erpService
+        .getRecoveryReport({
+          ...range,
+          contactId: contactFilter || undefined,
+        })
+        .then((res) => {
+          if (active && res.ok) setRecoveryReport(res.data);
+        });
+    } else if (kind === 'expenseDetail') {
+      if (selectedExpenseCode) {
+        req = erpService
+          .getGeneralLedgerReport({ accountCode: selectedExpenseCode, ...range })
+          .then((res) => {
+            if (active && res.ok) setExpenseLedgerReport(res.data);
+          });
+      } else {
+        req = erpService
+          .getExpensesDetailReport({
+            ...range,
+            accountCode: expenseAccountCode || undefined,
+          })
+          .then((res) => {
+            if (active && res.ok) setExpenseReport(res.data);
+          });
+      }
+    } else {
+      req = Promise.resolve();
+    }
+    req.finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [
+    kind,
+    from,
+    to,
+    saleTypeFilter,
+    contactFilter,
+    search,
+    expenseAccountCode,
+    selectedExpenseCode,
+    invalidDateRange,
+  ]);
 
   const contactById = React.useMemo(() => {
     const map = new Map<string, Contact>();
@@ -103,26 +173,14 @@ export function TradingReportsPage({ kind }: TradingReportsPageProps) {
     () => accounts.filter((a) => a.isCashBank),
     [accounts],
   );
-  const cashBankCodes = React.useMemo(
-    () => new Set(cashBankAccounts.map((a) => a.code)),
-    [cashBankAccounts],
-  );
   const expenseAccounts = React.useMemo(
     () => accounts.filter((a) => a.type === 'Expense'),
     [accounts],
   );
 
-  // 1) Profit & Loss (accrual)
-  const pnlReport = React.useMemo(
-    () =>
-      invalidDateRange
-        ? null
-        : computeProfitAndLoss(accounts, journals, from || undefined, to || undefined),
-    [accounts, journals, from, to, invalidDateRange],
-  );
-
+  // 1) Profit & Loss (accrual) — from /api/reports/profit-loss
   const pnlRows = React.useMemo(() => {
-    if (!pnlReport) return [];
+    if (!pnlReport || invalidDateRange) return [];
     const items: Array<{ label: string; amountPaisa: number; bold?: boolean }> = [
       { label: t('reports.retailSalesNet'), amountPaisa: pnlReport.retailSalesPaisa },
       { label: t('reports.wholesaleSalesNet'), amountPaisa: pnlReport.wholesaleSalesPaisa },
@@ -143,52 +201,56 @@ export function TradingReportsPage({ kind }: TradingReportsPageProps) {
       { label: t('accounts.netProfitLoss'), amountPaisa: pnlReport.netProfitPaisa, bold: true },
     ];
     return items;
-  }, [pnlReport, t]);
+  }, [pnlReport, invalidDateRange, t]);
 
-  // 2) Sale Summary & Stock Purchase
+  // 2) Sale Summary & Stock Purchase — from /api/reports/sales-summary & /api/reports/purchase-summary
   const tradeDocs = React.useMemo(() => {
     if (invalidDateRange) return [];
-    const list = kind === 'salesSummary' ? saleDocs : purchaseDocs;
-    const q = search.trim().toLowerCase();
-    const endDate = to || businessDate;
+    if (kind === 'salesSummary') {
+      return (salesReport?.rows ?? []).map((r) => ({
+        doc: {
+          id: r.id,
+          ref: r.ref,
+          date: r.date,
+          saleType: (r.saleType as 'Retail' | 'Wholesale') ?? undefined,
+          contactId: r.contactId ?? '',
+          printName: '',
+          totalPaisa: r.totalPaisa,
+          paidPaisa: r.paidPaisa,
+        },
+        paidThroughEndDate: r.paidPaisa,
+      }));
+    }
+    if (kind === 'purchaseSummary') {
+      return (purchaseReport?.rows ?? []).map((r) => ({
+        doc: {
+          id: r.id,
+          ref: r.ref,
+          date: r.date,
+          saleType: undefined,
+          contactId: r.contactId ?? '',
+          printName: '',
+          totalPaisa: r.totalPaisa,
+          paidPaisa: r.paidPaisa,
+        },
+        paidThroughEndDate: r.paidPaisa,
+      }));
+    }
+    return [];
+  }, [invalidDateRange, kind, salesReport, purchaseReport]);
 
-    return list
-      .filter((d) => {
-        if (d.isOpening) return false;
-        if (from && d.date < from) return false;
-        if (to && d.date > to) return false;
-        if (contactFilter && d.contactId !== contactFilter) return false;
-        if (kind === 'salesSummary' && saleTypeFilter && d.saleType !== saleTypeFilter) return false;
-        if (q) {
-          const c = contactById.get(d.contactId);
-          const text = `${d.ref} ${c?.name ?? ''} ${c?.nameUr ?? ''} ${d.printName ?? ''}`.toLowerCase();
-          if (!text.includes(q)) return false;
-        }
-        return true;
-      })
-      .map((d) => {
-        const linkedSettlements = settlements.filter(
-          (s) =>
-            s.docId === d.id &&
-            s.date <= endDate &&
-            (s.kind === 'Receipt' || s.kind === 'Payment'),
-        );
-        const settlementPaid = linkedSettlements.reduce((acc, s) => acc + s.amountPaisa, 0);
-        // Walk-in cash sales record no customer SettlementRecord; include direct paidPaisa when paid on date <= endDate
-        const directWalkinPaid =
-          !d.contactId && d.kind === 'sale' && d.date <= endDate ? d.paidPaisa : 0;
-        const paidThroughEndDate = settlementPaid > 0 ? settlementPaid : directWalkinPaid;
-        return { doc: d, paidThroughEndDate };
-      })
-      .sort((a, b) => b.doc.date.localeCompare(a.doc.date) || b.doc.ref.localeCompare(a.doc.ref));
-  }, [invalidDateRange, kind, saleDocs, purchaseDocs, search, to, businessDate, from, contactFilter, saleTypeFilter, contactById, settlements]);
+  async function openTradePreview(docId: string, docKind: 'sale' | 'purchase') {
+    const res = await erpService.listTradeDocuments(docKind);
+    if (res.ok) {
+      const found = res.data.find((d) => d.id === docId) ?? null;
+      setPreviewDoc(found);
+    }
+  }
 
-  // 3) Cash Recovery (actual cash & bank receipts against sales/counter cash; excludes advances & set-off)
+  // 3) Cash Recovery — from /api/reports/recovery
   const recoveryRows = React.useMemo(() => {
-    if (kind !== 'recovery' || invalidDateRange) return [];
-    const saleDocIds = new Set(saleDocs.map((d) => d.id));
+    if (kind !== 'recovery' || invalidDateRange || !recoveryReport) return [];
     const q = search.trim().toLowerCase();
-
     const buckets = new Map<
       string,
       {
@@ -221,38 +283,15 @@ export function TradingReportsPage({ kind }: TradingReportsPageProps) {
       return existing;
     };
 
-    // Walk-in counter sales paid directly
-    for (const d of saleDocs) {
-      if (d.isOpening || d.contactId || d.paidPaisa <= 0) continue;
-      if (from && d.date < from) continue;
-      if (to && d.date > to) continue;
-      if (!cashBankCodes.has(d.paymentAccountCode)) continue;
-      if (payAccountFilter && d.paymentAccountCode !== payAccountFilter) continue;
-      if (contactFilter) continue;
-      const b = ensureBucket('__COUNTER__', null);
-      b.counterCashPaisa += d.paidPaisa;
-      if (d.paymentAccountCode === '1000') b.cashPaisa += d.paidPaisa;
-      else b.bankPaisa += d.paidPaisa;
-    }
-
-    // Registered customer sale payments / invoice recoveries (from settlements excluding advances)
-    for (const s of settlements) {
-      if (s.kind !== 'Receipt' || s.allocationKind === 'advance') continue;
-      if (!s.docId || !saleDocIds.has(s.docId)) continue;
-      if (from && s.date < from) continue;
-      if (to && s.date > to) continue;
-      if (!cashBankCodes.has(s.accountCode)) continue;
-      if (payAccountFilter && s.accountCode !== payAccountFilter) continue;
-      if (contactFilter && s.contactId !== contactFilter) continue;
-
-      const c = contactById.get(s.contactId) ?? null;
-      const doc = saleDocs.find((d) => d.id === s.docId);
-      const isDirectCheckout = doc && doc.date === s.date && doc.ref === s.ref;
-      const b = ensureBucket(s.contactId || '__COUNTER__', c);
-      if (isDirectCheckout) b.counterCashPaisa += s.amountPaisa;
-      else b.creditRecoveryPaisa += s.amountPaisa;
-      if (s.accountCode === '1000') b.cashPaisa += s.amountPaisa;
-      else b.bankPaisa += s.amountPaisa;
+    for (const r of recoveryReport.rows) {
+      if (payAccountFilter && r.accountCode !== payAccountFilter) continue;
+      const c = r.contactId ? contactById.get(r.contactId) ?? null : null;
+      const isDirectCheckout = !r.contactId || r.ref.startsWith('INV-');
+      const b = ensureBucket(r.contactId || '__COUNTER__', c);
+      if (isDirectCheckout) b.counterCashPaisa += r.amountPaisa;
+      else b.creditRecoveryPaisa += r.amountPaisa;
+      if (r.accountCode === '1000') b.cashPaisa += r.amountPaisa;
+      else b.bankPaisa += r.amountPaisa;
     }
 
     return Array.from(buckets.values()).filter((r) => {
@@ -260,55 +299,33 @@ export function TradingReportsPage({ kind }: TradingReportsPageProps) {
       if (q && !`${r.name} ${r.address} ${r.phone}`.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [kind, invalidDateRange, saleDocs, settlements, from, to, search, cashBankCodes, payAccountFilter, contactFilter, contactById, isUrdu, t]);
+  }, [kind, invalidDateRange, recoveryReport, search, payAccountFilter, contactById, isUrdu, t]);
 
-  // 4) Expenses Detail (Directory -> Statement)
+  // 4) Expenses Detail — from /api/reports/expenses-detail & /api/reports/general-ledger
   const expenseLines = React.useMemo(() => {
-    if (kind !== 'expenseDetail' || invalidDateRange) return [];
+    if (kind !== 'expenseDetail' || invalidDateRange || !selectedExpenseCode || !expenseLedgerReport) {
+      return [];
+    }
     const q = search.trim().toLowerCase();
-    return journals
-      .filter((j) => (!from || j.date >= from) && (!to || j.date <= to))
-      .slice()
-      .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt))
-      .flatMap((j) =>
-        j.lines
-          .filter((l) => {
-            const acc = accounts.find((a) => a.code === l.accountCode && a.type === 'Expense');
-            if (!acc) return false;
-            if (selectedExpenseCode && acc.code !== selectedExpenseCode) return false;
-            if (!selectedExpenseCode && expenseAccountCode && acc.code !== expenseAccountCode) return false;
-            if (q && !`${j.ref} ${j.desc} ${l.note ?? ''} ${acc.code} ${acc.name}`.toLowerCase().includes(q)) {
-              return false;
-            }
-            return true;
-          })
-          .map((l) => {
-            const acc = accounts.find((a) => a.code === l.accountCode)!;
-            const payNames = Array.from(
-              new Set(
-                j.lines
-                  .filter((pl) => cashBankCodes.has(pl.accountCode) && pl.creditPaisa > 0)
-                  .map((pl) => accounts.find((a) => a.code === pl.accountCode)?.name ?? pl.accountCode),
-              ),
-            );
-            return {
-              id: `${j.id}_${l.accountCode}_${l.debitPaisa}_${l.creditPaisa}`,
-              date: j.date,
-              ref: j.ref,
-              accountCode: acc.code,
-              accountName: acc.name,
-              description: composeLedgerNarration(j.desc, l.note),
-              paymentAccount: payNames.join(', ') || t('reports.accrualNonCash'),
-              debitPaisa: l.debitPaisa,
-              creditPaisa: l.creditPaisa,
-              netPaisa: l.debitPaisa - l.creditPaisa,
-            };
-          }),
-      );
-  }, [kind, invalidDateRange, journals, accounts, from, to, selectedExpenseCode, expenseAccountCode, search, cashBankCodes, t]);
+    return expenseLedgerReport.rows
+      .filter((r) => !q || `${r.ref} ${r.description} ${r.actorName}`.toLowerCase().includes(q))
+      .map((r) => ({
+        id: `${r.entryId}_${r.debitPaisa}_${r.creditPaisa}`,
+        date: r.date,
+        ref: r.ref,
+        accountCode: expenseLedgerReport.account.code,
+        accountName: expenseLedgerReport.account.name,
+        description: r.description,
+        paymentAccount: r.actorName,
+        debitPaisa: r.debitPaisa,
+        creditPaisa: r.creditPaisa,
+        netPaisa: r.debitPaisa - r.creditPaisa,
+      }));
+  }, [kind, invalidDateRange, selectedExpenseCode, expenseLedgerReport, search]);
 
   const expenseDirectoryRows = React.useMemo(() => {
     const q = search.trim().toLowerCase();
+    const byCode = new Map((expenseReport?.operatingExpenseLines ?? []).map((l) => [l.code, l.amountPaisa]));
     return expenseAccounts
       .filter(
         (a) =>
@@ -316,12 +333,15 @@ export function TradingReportsPage({ kind }: TradingReportsPageProps) {
           (!q || `${a.code} ${a.name}`.toLowerCase().includes(q)),
       )
       .map((acc) => {
-        const lines = expenseLines.filter((l) => l.accountCode === acc.code);
-        const debitPaisa = lines.reduce((s, x) => s + x.debitPaisa, 0);
-        const creditPaisa = lines.reduce((s, x) => s + x.creditPaisa, 0);
-        return { account: acc, debitPaisa, creditPaisa, netPaisa: debitPaisa - creditPaisa };
+        const netPaisa = byCode.get(acc.code) ?? 0;
+        return {
+          account: acc,
+          debitPaisa: Math.max(netPaisa, 0),
+          creditPaisa: Math.max(-netPaisa, 0),
+          netPaisa,
+        };
       });
-  }, [expenseAccounts, expenseAccountCode, search, expenseLines]);
+  }, [expenseAccounts, expenseAccountCode, search, expenseReport]);
 
   // 5) Customer List (current customer master)
   const customerListRows = React.useMemo(() => {
@@ -389,8 +409,18 @@ export function TradingReportsPage({ kind }: TradingReportsPageProps) {
         { label: t('reports.invoiceTotal'), kind: 'currency', align: 'right' },
         { label: t('reports.paidThroughEnd'), kind: 'currency', align: 'right' },
       ];
-      const totalInv = tradeDocs.reduce((a, x) => a + x.doc.totalPaisa, 0);
-      const totalPaid = tradeDocs.reduce((a, x) => a + x.paidThroughEndDate, 0);
+      const totalInv =
+        kind === 'salesSummary' && salesReport
+          ? salesReport.totals.grossSalesPaisa - salesReport.totals.discountsPaisa + salesReport.totals.chargesPaisa
+          : kind === 'purchaseSummary' && purchaseReport
+            ? purchaseReport.totals.netPurchasesPaisa + purchaseReport.totals.returnsPaisa
+            : tradeDocs.reduce((a, x) => a + x.doc.totalPaisa, 0);
+      const totalPaid =
+        kind === 'salesSummary' && salesReport
+          ? salesReport.totals.paidPaisa
+          : kind === 'purchaseSummary' && purchaseReport
+            ? purchaseReport.totals.paidPaisa
+            : tradeDocs.reduce((a, x) => a + x.paidThroughEndDate, 0);
       return {
         title,
         businessName,
@@ -803,7 +833,16 @@ export function TradingReportsPage({ kind }: TradingReportsPageProps) {
                           <td className="num whitespace-nowrap px-3 py-2.5 text-end"><bdi dir="ltr">{formatPaisa(doc.totalPaisa)}</bdi></td>
                           <td className="num whitespace-nowrap px-3 py-2.5 text-end"><bdi dir="ltr">{formatPaisa(paidThroughEndDate)}</bdi></td>
                           <td className="whitespace-nowrap px-3 py-2.5 text-center">
-                            <Button type="button" size="sm" onClick={() => setPreviewDoc(doc)}>
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() =>
+                                void openTradePreview(
+                                  doc.id,
+                                  kind === 'salesSummary' ? 'sale' : 'purchase',
+                                )
+                              }
+                            >
                               {t('common.view')}
                             </Button>
                           </td>
@@ -816,10 +855,29 @@ export function TradingReportsPage({ kind }: TradingReportsPageProps) {
                   <tr className="border-t border-line bg-row-total font-semibold text-ink">
                     <td colSpan={4} className="px-3 py-2.5">{t('common.total')}</td>
                     <td className="num whitespace-nowrap px-3 py-2.5 text-end">
-                      <bdi dir="ltr">{formatPaisa(tradeDocs.reduce((a, x) => a + x.doc.totalPaisa, 0))}</bdi>
+                      <bdi dir="ltr">
+                        {formatPaisa(
+                          kind === 'salesSummary' && salesReport
+                            ? salesReport.totals.grossSalesPaisa -
+                                salesReport.totals.discountsPaisa +
+                                salesReport.totals.chargesPaisa
+                            : kind === 'purchaseSummary' && purchaseReport
+                              ? purchaseReport.totals.netPurchasesPaisa +
+                                purchaseReport.totals.returnsPaisa
+                              : tradeDocs.reduce((a, x) => a + x.doc.totalPaisa, 0),
+                        )}
+                      </bdi>
                     </td>
                     <td className="num whitespace-nowrap px-3 py-2.5 text-end">
-                      <bdi dir="ltr">{formatPaisa(tradeDocs.reduce((a, x) => a + x.paidThroughEndDate, 0))}</bdi>
+                      <bdi dir="ltr">
+                        {formatPaisa(
+                          kind === 'salesSummary' && salesReport
+                            ? salesReport.totals.paidPaisa
+                            : kind === 'purchaseSummary' && purchaseReport
+                              ? purchaseReport.totals.paidPaisa
+                              : tradeDocs.reduce((a, x) => a + x.paidThroughEndDate, 0),
+                        )}
+                      </bdi>
                     </td>
                     <td />
                   </tr>

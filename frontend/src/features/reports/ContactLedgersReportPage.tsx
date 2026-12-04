@@ -1,15 +1,11 @@
-﻿import * as React from 'react';
+import * as React from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  computeContactPositionAtDate,
   formatPaisa,
-  type AccountWithBalance,
-  type Contact,
+  type ContactBalancesReport,
+  type ContactLedgerReport,
   type Employee,
-  type JournalEntry,
-  type SettlementRecord,
-  type StaffSalaryAccrual,
-  type TradeDocument,
+  type EmployeeLedgerReport,
 } from '@shared/index';
 import { erpService } from '@/services/erpService';
 import {
@@ -38,29 +34,16 @@ function controlCodesForRole(role: ContactLedgersReportPageProps['role']): strin
   return ['1100', '2000', '1110', '2010'];
 }
 
-function formatDocItemsSummary(doc: TradeDocument, isUrdu: boolean): string {
-  return doc.lines
-    .map((l) => {
-      const name = isUrdu && l.productNameUr ? l.productNameUr : l.productName;
-      const bonus = Number(l.baseBonusQty) > 0 ? ` (+${l.bonusEntryQty} ${l.entryUnit})` : '';
-      return `${name} (${l.paidEntryQty} ${l.entryUnit}${bonus} × ${l.ratePerEnteredUnit})`;
-    })
-    .join('; ');
-}
-
 export function ContactLedgersReportPage({ role }: ContactLedgersReportPageProps) {
   const { t, i18n } = useTranslation();
   const isUrdu = i18n.language === 'ur';
   const settings = useAppStore((s) => s.settings);
   const businessDate = settings?.businessDate ?? new Date().toISOString().slice(0, 10);
 
-  const [contacts, setContacts] = React.useState<Contact[]>([]);
   const [employees, setEmployees] = React.useState<Employee[]>([]);
-  const [journals, setJournals] = React.useState<JournalEntry[]>([]);
-  const [docs, setDocs] = React.useState<TradeDocument[]>([]);
-  const [settlements, setSettlements] = React.useState<SettlementRecord[]>([]);
-  const [accruals, setAccruals] = React.useState<StaffSalaryAccrual[]>([]);
-  const [accounts, setAccounts] = React.useState<AccountWithBalance[]>([]);
+  const [balancesReport, setBalancesReport] = React.useState<ContactBalancesReport | null>(null);
+  const [contactLedger, setContactLedger] = React.useState<ContactLedgerReport | null>(null);
+  const [employeeLedger, setEmployeeLedger] = React.useState<EmployeeLedgerReport | null>(null);
   const [loading, setLoading] = React.useState(true);
 
   const [from, setFrom] = React.useState(businessDate);
@@ -79,37 +62,68 @@ export function ContactLedgersReportPage({ role }: ContactLedgersReportPageProps
   }, [role, businessDate]);
 
   React.useEffect(() => {
+    if (role !== 'employee') return;
     let active = true;
-    setLoading(true);
-    Promise.all([
-      erpService.listContacts(),
-      erpService.listEmployees(),
-      erpService.listJournalEntries(),
-      erpService.listTradeDocuments('sale', { includeOpening: true }),
-      erpService.listTradeDocuments('purchase', { includeOpening: true }),
-      erpService.listSettlementRecords(),
-      erpService.listSalaryAccruals(),
-      erpService.listAccounts(),
-    ])
-      .then(([cRes, eRes, jRes, sDocRes, pDocRes, stRes, salRes, accRes]) => {
-        if (!active) return;
-        if (cRes.ok) setContacts(cRes.data);
-        if (eRes.ok) setEmployees(eRes.data);
-        if (jRes.ok) setJournals(jRes.data);
-        setDocs([...(sDocRes.ok ? sDocRes.data : []), ...(pDocRes.ok ? pDocRes.data : [])]);
-        if (stRes.ok) setSettlements(stRes.data);
-        if (salRes.ok) setAccruals(salRes.data);
-        if (accRes.ok) setAccounts(accRes.data);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    erpService.listEmployees().then((eRes) => {
+      if (active && eRes.ok) setEmployees(eRes.data);
+    });
     return () => {
       active = false;
     };
-  }, []);
+  }, [role]);
 
   const invalidDateRange = Boolean(from && to && from > to);
+
+  React.useEffect(() => {
+    if (invalidDateRange) return;
+    let active = true;
+    setLoading(true);
+    if (role === 'employee') {
+      erpService
+        .getEmployeeLedgerReport({
+          employeeId: selectedEntityId ?? undefined,
+          fromDate: from || undefined,
+          toDate: to || undefined,
+        })
+        .then((res) => {
+          if (active && res.ok) setEmployeeLedger(res.data);
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    } else if (selectedEntityId) {
+      erpService
+        .getContactLedgerReport({
+          contactId: selectedEntityId,
+          roleScope: role,
+          fromDate: from || undefined,
+          toDate: to || undefined,
+        })
+        .then((res) => {
+          if (active && res.ok) setContactLedger(res.data);
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    } else {
+      erpService
+        .getContactBalancesReport({
+          roleScope: role,
+          asOfDate: to || undefined,
+          search: search.trim() || undefined,
+        })
+        .then((res) => {
+          if (active && res.ok) setBalancesReport(res.data);
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [role, selectedEntityId, from, to, search, invalidDateRange]);
+
   const posLabels = React.useMemo(
     () => ({
       receivable: t('reports.receivable'),
@@ -119,57 +133,82 @@ export function ContactLedgersReportPage({ role }: ContactLedgersReportPageProps
     [t],
   );
 
-  const accountNameByCode = React.useMemo(() => {
-    const map = new Map<string, string>();
-    accounts.forEach((a) => map.set(a.code, a.name));
-    return map;
-  }, [accounts]);
-
   const people = React.useMemo(() => {
     if (role === 'employee') {
-      return employees.map((e) => ({
-        id: e.id,
-        code: e.code,
-        name: e.name,
-        nameUr: '',
-        address: e.address,
-        phone: e.phone,
-        designation: e.designation,
-      }));
+      const empById = new Map(employees.map((e) => [e.id, e]));
+      return (employeeLedger?.summaries ?? []).map((s) => {
+        const emp = empById.get(s.employeeId);
+        return {
+          id: s.employeeId,
+          code: s.code,
+          name: s.name,
+          nameUr: '',
+          address: emp?.address ?? '',
+          phone: emp?.phone ?? '',
+          designation: emp?.designation ?? '',
+        };
+      });
     }
-    return contacts
-      .filter((c) => {
-        if (role === 'party') return c.isCustomer && c.isSupplier;
-        if (role === 'client') return c.isCustomer;
-        return c.isSupplier;
-      })
-      .map((c) => ({
-        id: c.id,
-        code: c.code,
-        name: c.name,
-        nameUr: c.nameUr,
-        address: c.address,
-        phone: c.phone,
-        designation: '',
-      }));
-  }, [role, employees, contacts]);
+    return (balancesReport?.rows ?? []).map((r) => ({
+      id: r.contactId,
+      code: r.code,
+      name: r.name,
+      nameUr: r.nameUr ?? '',
+      address: r.address ?? '',
+      phone: r.phone,
+      designation: '',
+    }));
+  }, [role, employees, employeeLedger, balancesReport]);
 
   const directoryRows = React.useMemo(() => {
     const q = search.trim().toLowerCase();
-    return people
-      .filter((p) => {
-        if (entityFilter && p.id !== entityFilter) return false;
-        if (q) {
-          const text = `${p.code} ${p.name} ${p.nameUr} ${p.phone} ${p.address}`.toLowerCase();
-          if (!text.includes(q)) return false;
-        }
-        return true;
-      })
-      .map((person) => ({
-        person,
-        ...computeContactPositionAtDate(person.id, journals, to || undefined, role),
+    if (role === 'employee') {
+      const empById = new Map(employees.map((e) => [e.id, e]));
+      return (employeeLedger?.summaries ?? [])
+        .filter((s) => {
+          if (entityFilter && s.employeeId !== entityFilter) return false;
+          if (q) {
+            const emp = empById.get(s.employeeId);
+            const text = `${s.code} ${s.name} ${emp?.phone ?? ''} ${emp?.address ?? ''}`.toLowerCase();
+            if (!text.includes(q)) return false;
+          }
+          return true;
+        })
+        .map((s) => {
+          const emp = empById.get(s.employeeId);
+          return {
+            person: {
+              id: s.employeeId,
+              code: s.code,
+              name: s.name,
+              nameUr: '',
+              address: emp?.address ?? '',
+              phone: emp?.phone ?? '',
+              designation: emp?.designation ?? '',
+            },
+            receivablePaisa: s.staffAdvancePaisa,
+            payablePaisa: s.salaryPayablePaisa,
+            netPositionPaisa: s.staffAdvancePaisa - s.salaryPayablePaisa,
+          };
+        });
+    }
+    return (balancesReport?.rows ?? [])
+      .filter((r) => !entityFilter || r.contactId === entityFilter)
+      .map((r) => ({
+        person: {
+          id: r.contactId,
+          code: r.code,
+          name: r.name,
+          nameUr: r.nameUr ?? '',
+          address: r.address ?? '',
+          phone: r.phone,
+          designation: '',
+        },
+        receivablePaisa: r.receivablePaisa,
+        payablePaisa: r.payablePaisa,
+        netPositionPaisa: r.receivablePaisa - r.payablePaisa,
       }));
-  }, [people, entityFilter, search, journals, to, role]);
+  }, [role, employees, employeeLedger, balancesReport, entityFilter, search]);
 
   const directoryTotals = React.useMemo(
     () =>
@@ -184,41 +223,68 @@ export function ContactLedgersReportPage({ role }: ContactLedgersReportPageProps
     [directoryRows],
   );
 
-  const selectedPerson = React.useMemo(
-    () => people.find((p) => p.id === selectedEntityId) ?? null,
-    [people, selectedEntityId],
-  );
+  const selectedPerson = React.useMemo(() => {
+    if (!selectedEntityId) return null;
+    if (role !== 'employee' && contactLedger && contactLedger.contact.id === selectedEntityId) {
+      return {
+        id: contactLedger.contact.id,
+        code: contactLedger.contact.code,
+        name: contactLedger.contact.name,
+        nameUr: contactLedger.contact.nameUr ?? '',
+        address: contactLedger.contact.address ?? '',
+        phone: contactLedger.contact.phone ?? '',
+        designation: '',
+      };
+    }
+    return people.find((p) => p.id === selectedEntityId) ?? null;
+  }, [selectedEntityId, role, contactLedger, people]);
 
   const detailStatement = React.useMemo(() => {
-    if (!selectedPerson || invalidDateRange) {
+    if (!selectedEntityId || invalidDateRange) {
       return { openingPaisa: 0, closingPaisa: 0, periodDrPaisa: 0, periodCrPaisa: 0, rows: [] };
     }
-    const codes = controlCodesForRole(role);
-    const personDocs = docs.filter((d) => d.contactId === selectedPerson.id && (!to || d.date <= to));
-    const sortedJournals = journals
-      .filter(
-        (j) =>
-          j.contactId === selectedPerson.id &&
-          (!to || j.date <= to) &&
-          j.lines.some((l) => codes.includes(l.accountCode)),
-      )
-      .slice()
-      .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt));
+    const q = search.trim().toLowerCase();
 
-    const mapped = sortedJournals.map((j) => {
-      const dr = j.lines
-        .filter((l) => codes.includes(l.accountCode))
-        .reduce((acc, l) => acc + l.debitPaisa, 0);
-      const cr = j.lines
-        .filter((l) => codes.includes(l.accountCode))
-        .reduce((acc, l) => acc + l.creditPaisa, 0);
-      return { j, dr, cr };
-    });
+    if (role === 'employee') {
+      if (!employeeLedger) {
+        return { openingPaisa: 0, closingPaisa: 0, periodDrPaisa: 0, periodCrPaisa: 0, rows: [] };
+      }
+      const codes = controlCodesForRole('employee');
+      const summary = employeeLedger.summaries.find((s) => s.employeeId === selectedEntityId);
+      const closingPaisa = summary ? summary.staffAdvancePaisa - summary.salaryPayablePaisa : 0;
+      const mapped = employeeLedger.entries
+        .filter((j) => j.lines.some((l) => codes.includes(l.accountCode)))
+        .map((j) => ({
+          id: j.id,
+          date: j.date,
+          ref: j.ref,
+          sourceRefs: j.ref,
+          description: j.desc,
+          debitPaisa: j.lines
+            .filter((l) => codes.includes(l.accountCode))
+            .reduce((acc, l) => acc + l.debitPaisa, 0),
+          creditPaisa: j.lines
+            .filter((l) => codes.includes(l.accountCode))
+            .reduce((acc, l) => acc + l.creditPaisa, 0),
+        }))
+        .filter((r) => !q || `${r.ref} ${r.description}`.toLowerCase().includes(q));
 
-    const openingPaisa = mapped
-      .filter((x) => Boolean(from && x.j.date < from))
-      .reduce((acc, x) => acc + x.dr - x.cr, 0);
+      const periodDrPaisa = mapped.reduce((s, r) => s + r.debitPaisa, 0);
+      const periodCrPaisa = mapped.reduce((s, r) => s + r.creditPaisa, 0);
+      const openingPaisa = closingPaisa - (periodDrPaisa - periodCrPaisa);
+      let running = openingPaisa;
+      const rows = mapped.map((r) => {
+        running += r.debitPaisa - r.creditPaisa;
+        return { ...r, runningPaisa: running };
+      });
+      return { openingPaisa, closingPaisa, periodDrPaisa, periodCrPaisa, rows };
+    }
 
+    if (!contactLedger || contactLedger.contact.id !== selectedEntityId) {
+      return { openingPaisa: 0, closingPaisa: 0, periodDrPaisa: 0, periodCrPaisa: 0, rows: [] };
+    }
+    const openingPaisa = contactLedger.opening.netPositionPaisa;
+    const closingPaisa = contactLedger.closing.netPositionPaisa;
     let running = openingPaisa;
     let periodDrPaisa = 0;
     let periodCrPaisa = 0;
@@ -232,95 +298,27 @@ export function ContactLedgersReportPage({ role }: ContactLedgersReportPageProps
       creditPaisa: number;
       runningPaisa: number;
     }> = [];
-
-    for (const item of mapped.filter((x) => !from || x.j.date >= from)) {
-      const { j, dr, cr } = item;
-      running += dr - cr;
-      periodDrPaisa += dr;
-      periodCrPaisa += cr;
-
-      const directDoc = personDocs.find((d) => d.id === j.sourceId || d.ref === j.ref);
-      const retDoc = personDocs
-        .flatMap((d) => d.returns.map((ret) => ({ doc: d, ret })))
-        .find((x) => x.ret.returnRef === j.ref);
-      const allocs = settlements.filter((s) => s.contactId === selectedPerson.id && s.ref === j.ref);
-      const salAcc = accruals.find((a) => a.id === j.sourceId || a.ref === j.ref);
-
-      const refs: string[] = [];
-      const details: string[] = [];
-
-      if (directDoc && (j.type === 'Invoice' || j.type === 'Purchase')) {
-        refs.push(directDoc.ref);
-        if (directDoc.isOpening) {
-          details.push(t('opening.note'));
-        } else if (directDoc.lines.length > 0) {
-          details.push(formatDocItemsSummary(directDoc, isUrdu));
-        }
-        if (directDoc.note) details.push(directDoc.note);
-      }
-      if (retDoc) {
-        refs.push(retDoc.doc.ref);
-        if (retDoc.ret.reason) details.push(`${t('purchase.returnReason')}: ${retDoc.ret.reason}`);
-      }
-      if (salAcc) {
-        refs.push(salAcc.ref);
-        if (salAcc.note) details.push(salAcc.note);
-      }
-      for (const s of allocs) {
-        const linkedDoc = docs.find((d) => d.id === s.docId);
-        const linkedSal = accruals.find((a) => a.id === s.docId);
-        const linkedRef = linkedDoc?.ref ?? linkedSal?.ref;
-        if (linkedRef) {
-          refs.push(linkedRef);
-          details.push(`${linkedRef} · ${formatPaisa(s.amountPaisa)}`);
-        } else {
-          details.push(`${t('payments.advanceUnallocated')} · ${formatPaisa(s.amountPaisa)}`);
-        }
-      }
-      const cashLines = j.lines.filter((l) =>
-        accounts.some((a) => a.code === l.accountCode && a.isCashBank),
-      );
-      if (cashLines.length > 0) {
-        const names = Array.from(
-          new Set(cashLines.map((l) => accountNameByCode.get(l.accountCode) ?? l.accountCode)),
-        );
-        details.push(`${t('purchase.paymentAccount')}: ${names.join(', ')}`);
-      }
-
+    for (const r of contactLedger.rows) {
+      running += r.debitPaisa - r.creditPaisa;
+      const desc = r.returnReason
+        ? `${r.description} — ${t('purchase.returnReason')}: ${r.returnReason}`
+        : r.description;
+      if (q && !`${r.ref} ${desc} ${r.accountCode}`.toLowerCase().includes(q)) continue;
+      periodDrPaisa += r.debitPaisa;
+      periodCrPaisa += r.creditPaisa;
       rows.push({
-        id: j.id,
-        date: j.date,
-        ref: j.ref,
-        sourceRefs: Array.from(new Set(refs)).join(', ') || '—',
-        description: details.length > 0 ? `${j.desc} — ${details.join(' | ')}` : j.desc,
-        debitPaisa: dr,
-        creditPaisa: cr,
+        id: `${r.entryId}_${r.accountCode}_${r.debitPaisa}_${r.creditPaisa}`,
+        date: r.date,
+        ref: r.ref,
+        sourceRefs: r.accountCode,
+        description: desc,
+        debitPaisa: r.debitPaisa,
+        creditPaisa: r.creditPaisa,
         runningPaisa: running,
       });
     }
-
-    return {
-      openingPaisa,
-      closingPaisa: running,
-      periodDrPaisa,
-      periodCrPaisa,
-      rows,
-    };
-  }, [
-    selectedPerson,
-    invalidDateRange,
-    role,
-    docs,
-    to,
-    journals,
-    from,
-    settlements,
-    accruals,
-    accounts,
-    accountNameByCode,
-    isUrdu,
-    t,
-  ]);
+    return { openingPaisa, closingPaisa, periodDrPaisa, periodCrPaisa, rows };
+  }, [selectedEntityId, invalidDateRange, role, employeeLedger, contactLedger, search, t]);
 
   const routeKey =
     role === 'client'
@@ -391,7 +389,15 @@ export function ContactLedgersReportPage({ role }: ContactLedgersReportPageProps
       };
     }
 
-    const pos = computeContactPositionAtDate(selectedPerson.id, journals, to || undefined, role);
+    const dirRow = directoryRows.find((r) => r.person.id === selectedPerson.id);
+    const pos =
+      role !== 'employee' && contactLedger
+        ? contactLedger.closing
+        : {
+            receivablePaisa: dirRow?.receivablePaisa ?? 0,
+            payablePaisa: dirRow?.payablePaisa ?? 0,
+            netPositionPaisa: dirRow?.netPositionPaisa ?? 0,
+          };
     const displayName = isUrdu && selectedPerson.nameUr ? selectedPerson.nameUr : selectedPerson.name;
     const summaryCols: ExportColumnDef[] = [
       { label: t('reports.nameBusiness'), kind: 'text' },
@@ -644,12 +650,15 @@ export function ContactLedgersReportPage({ role }: ContactLedgersReportPageProps
             />
 
             {(() => {
-              const summaryPos = computeContactPositionAtDate(
-                selectedPerson.id,
-                journals,
-                to || undefined,
-                role,
-              );
+              const dirRow = directoryRows.find((r) => r.person.id === selectedPerson.id);
+              const summaryPos =
+                role !== 'employee' && contactLedger
+                  ? contactLedger.closing
+                  : {
+                      receivablePaisa: dirRow?.receivablePaisa ?? 0,
+                      payablePaisa: dirRow?.payablePaisa ?? 0,
+                      netPositionPaisa: dirRow?.netPositionPaisa ?? 0,
+                    };
               const netParts = getPositionParts(summaryPos.netPositionPaisa, posLabels);
               return (
                 <div className="grid gap-3 rounded-[7px] border border-line bg-brand-tint p-3.5 text-[12.5px] sm:grid-cols-2 lg:grid-cols-4">

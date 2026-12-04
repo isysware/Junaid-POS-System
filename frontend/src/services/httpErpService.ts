@@ -28,9 +28,11 @@ import {
   upsertCoaAccountSchema,
   userPrivilegesSchema,
   userUpsertSchema,
+  type AccountLedgerReport,
   type AccountWithBalance,
   type AuthSession,
   type BackupRestoreSource,
+  type BalanceSheetReport,
   type BootstrapPayload,
   type BulkImportResult,
   type BulkImportRowInput,
@@ -38,18 +40,24 @@ import {
   type CommandMeta,
   type CompanyProfileInput,
   type Contact,
+  type ContactBalancesReport,
+  type ContactLedgerReport,
   type ContactRoleView,
   type ContactSideBalances,
   type ContactUpsertInput,
   type ContactUpsertOutcome,
+  type DailyTransactionsReport,
+  type DashboardReport,
   type DayClosingRecord,
   type DayEndCloseInput,
   type DemoBackupMeta,
   type DemoBackupType,
   type DemoUser,
   type Employee,
+  type EmployeeLedgerReport,
   type EmployeeUpsertInput,
   type ExpenseRecord,
+  type ExpensesDetailReport,
   type IErpService,
   type InventoryMovement,
   type JournalEntry,
@@ -74,19 +82,26 @@ import {
   type PostSaleReturnInput,
   type PostVoucherInput,
   type Product,
+  type ProductLedgerReport,
   type ProductStockSummary,
   type ProductUpsertInput,
+  type ProfitAndLossReport,
+  type PurchaseSummaryReport,
+  type RecoveryReport,
   type ResetDemoInput,
   type ReturnEvent,
   type RouteId,
+  type SalesSummaryReport,
   type ServiceError,
   type ServiceResult,
   type SettlementRecord,
   type StaffBalanceSummary,
   type StaffSalaryAccrual,
   type StockEventInput,
+  type StockReport,
   type SupplierPurchaseReferencesPayload,
   type TradeDocument,
+  type TrialBalanceReport,
   type UnitSettings,
   type UnitSettingsInput,
   type UpsertCoaAccountInput,
@@ -1138,5 +1153,265 @@ export class HttpErpService implements IErpService {
       ok: false,
       error: { code: 'FORBIDDEN', message: 'utilities.resetNotAvailable' },
     };
+  }
+
+  // ==================== Canonical Reports (/api/reports/*) ====================
+
+  async getDashboardReport(filters?: {
+    fromDate?: string;
+    toDate?: string;
+  }): Promise<ServiceResult<DashboardReport>> {
+    const result = await apiRequest<DashboardReport>('/api/reports/dashboard', {
+      query: { fromDate: filters?.fromDate, toDate: filters?.toDate },
+    });
+    if (!result.ok) return failure(result);
+    return { ok: true, data: result.data };
+  }
+
+  async getTrialBalanceReport(filters?: {
+    fromDate?: string;
+    toDate?: string;
+  }): Promise<ServiceResult<TrialBalanceReport>> {
+    const result = await apiRequest<TrialBalanceReport>('/api/reports/trial-balance', {
+      query: { fromDate: filters?.fromDate, toDate: filters?.toDate },
+    });
+    if (!result.ok) return failure(result);
+    return { ok: true, data: result.data };
+  }
+
+  async getProfitAndLossReport(filters?: {
+    fromDate?: string;
+    toDate?: string;
+  }): Promise<ServiceResult<ProfitAndLossReport>> {
+    const result = await apiRequest<ProfitAndLossReport>('/api/reports/profit-loss', {
+      query: { fromDate: filters?.fromDate, toDate: filters?.toDate },
+    });
+    if (!result.ok) return failure(result);
+    return { ok: true, data: result.data };
+  }
+
+  async getBalanceSheetReport(filters?: {
+    fromDate?: string;
+    toDate?: string;
+  }): Promise<ServiceResult<BalanceSheetReport>> {
+    const result = await apiRequest<BalanceSheetReport>('/api/reports/balance-sheet', {
+      query: { fromDate: filters?.fromDate, toDate: filters?.toDate },
+    });
+    if (!result.ok) return failure(result);
+    return { ok: true, data: result.data };
+  }
+
+  async getGeneralLedgerReport(filters: {
+    accountCode: string;
+    fromDate?: string;
+    toDate?: string;
+  }): Promise<ServiceResult<AccountLedgerReport>> {
+    const result = await apiRequest<AccountLedgerReport>('/api/reports/general-ledger', {
+      query: {
+        accountCode: filters.accountCode,
+        fromDate: filters.fromDate,
+        toDate: filters.toDate,
+      },
+    });
+    if (!result.ok) return failure(result);
+    return { ok: true, data: result.data };
+  }
+
+  async getCashBookReport(filters?: {
+    accountCode?: string;
+    fromDate?: string;
+    toDate?: string;
+  }): Promise<ServiceResult<AccountLedgerReport>> {
+    const result = await apiRequest<AccountLedgerReport>('/api/reports/cash-book', {
+      query: {
+        accountCode: filters?.accountCode ?? '1000',
+        fromDate: filters?.fromDate,
+        toDate: filters?.toDate,
+      },
+    });
+    if (!result.ok) return failure(result);
+    return { ok: true, data: result.data };
+  }
+
+  async getDailyTransactionsReport(filters?: {
+    fromDate?: string;
+    toDate?: string;
+    entryType?: string;
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  }): Promise<ServiceResult<DailyTransactionsReport>> {
+    const result = await apiRequest<DailyTransactionsReport>('/api/reports/daily-transactions', {
+      query: {
+        fromDate: filters?.fromDate,
+        toDate: filters?.toDate,
+        entryType: filters?.entryType,
+        search: filters?.search,
+        page: filters?.page,
+        pageSize: filters?.pageSize,
+      },
+    });
+    if (!result.ok) return failure(result);
+    return { ok: true, data: result.data };
+  }
+
+  async getContactLedgerReport(filters: {
+    contactId: string;
+    roleScope: 'client' | 'supplier' | 'party';
+    fromDate?: string;
+    toDate?: string;
+  }): Promise<ServiceResult<ContactLedgerReport>> {
+    const result = await apiRequest<ContactLedgerReport>('/api/reports/contact-ledger', {
+      query: {
+        contactId: filters.contactId,
+        roleScope: filters.roleScope,
+        fromDate: filters.fromDate,
+        toDate: filters.toDate,
+      },
+    });
+    if (!result.ok) return failure(result);
+    return { ok: true, data: result.data };
+  }
+
+  async getContactBalancesReport(filters: {
+    roleScope: 'client' | 'supplier' | 'party';
+    asOfDate?: string;
+    search?: string;
+  }): Promise<ServiceResult<ContactBalancesReport>> {
+    const result = await apiRequest<ContactBalancesReport>('/api/reports/contact-balances', {
+      query: {
+        roleScope: filters.roleScope,
+        asOfDate: filters.asOfDate,
+        search: filters.search,
+      },
+    });
+    if (!result.ok) return failure(result);
+    return { ok: true, data: result.data };
+  }
+
+  async getEmployeeLedgerReport(filters?: {
+    employeeId?: string;
+    fromDate?: string;
+    toDate?: string;
+  }): Promise<ServiceResult<EmployeeLedgerReport>> {
+    const result = await apiRequest<EmployeeLedgerReport>('/api/reports/employee-ledger', {
+      query: {
+        employeeId: filters?.employeeId,
+        fromDate: filters?.fromDate,
+        toDate: filters?.toDate,
+      },
+    });
+    if (!result.ok) return failure(result);
+    return { ok: true, data: result.data };
+  }
+
+  async getStockReport(filters?: {
+    asOfDate?: string;
+    category?: string;
+    search?: string;
+  }): Promise<ServiceResult<StockReport>> {
+    const result = await apiRequest<StockReport>('/api/reports/stock', {
+      query: {
+        asOfDate: filters?.asOfDate,
+        category: filters?.category,
+        search: filters?.search,
+      },
+    });
+    if (!result.ok) return failure(result);
+    return { ok: true, data: result.data };
+  }
+
+  async getProductLedgerReport(filters: {
+    productId: string;
+    fromDate?: string;
+    toDate?: string;
+  }): Promise<ServiceResult<ProductLedgerReport>> {
+    const result = await apiRequest<ProductLedgerReport>('/api/reports/product-ledger', {
+      query: {
+        productId: filters.productId,
+        fromDate: filters.fromDate,
+        toDate: filters.toDate,
+      },
+    });
+    if (!result.ok) return failure(result);
+    return { ok: true, data: result.data };
+  }
+
+  async getSalesSummaryReport(filters?: {
+    fromDate?: string;
+    toDate?: string;
+    saleType?: 'Retail' | 'Wholesale';
+    contactId?: string;
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  }): Promise<ServiceResult<SalesSummaryReport>> {
+    const result = await apiRequest<SalesSummaryReport>('/api/reports/sales-summary', {
+      query: {
+        fromDate: filters?.fromDate,
+        toDate: filters?.toDate,
+        saleType: filters?.saleType,
+        contactId: filters?.contactId,
+        search: filters?.search,
+        page: filters?.page,
+        pageSize: filters?.pageSize,
+      },
+    });
+    if (!result.ok) return failure(result);
+    return { ok: true, data: result.data };
+  }
+
+  async getPurchaseSummaryReport(filters?: {
+    fromDate?: string;
+    toDate?: string;
+    contactId?: string;
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  }): Promise<ServiceResult<PurchaseSummaryReport>> {
+    const result = await apiRequest<PurchaseSummaryReport>('/api/reports/purchase-summary', {
+      query: {
+        fromDate: filters?.fromDate,
+        toDate: filters?.toDate,
+        contactId: filters?.contactId,
+        search: filters?.search,
+        page: filters?.page,
+        pageSize: filters?.pageSize,
+      },
+    });
+    if (!result.ok) return failure(result);
+    return { ok: true, data: result.data };
+  }
+
+  async getRecoveryReport(filters?: {
+    fromDate?: string;
+    toDate?: string;
+    contactId?: string;
+  }): Promise<ServiceResult<RecoveryReport>> {
+    const result = await apiRequest<RecoveryReport>('/api/reports/recovery', {
+      query: {
+        fromDate: filters?.fromDate,
+        toDate: filters?.toDate,
+        contactId: filters?.contactId,
+      },
+    });
+    if (!result.ok) return failure(result);
+    return { ok: true, data: result.data };
+  }
+
+  async getExpensesDetailReport(filters?: {
+    fromDate?: string;
+    toDate?: string;
+    accountCode?: string;
+  }): Promise<ServiceResult<ExpensesDetailReport>> {
+    const result = await apiRequest<ExpensesDetailReport>('/api/reports/expenses-detail', {
+      query: {
+        fromDate: filters?.fromDate,
+        toDate: filters?.toDate,
+        accountCode: filters?.accountCode,
+      },
+    });
+    if (!result.ok) return failure(result);
+    return { ok: true, data: result.data };
   }
 }

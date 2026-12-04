@@ -585,3 +585,35 @@ Actual results: backend tsc 0, eslint 0, build 0, jest 30 suites / 93 tests; fro
 Open: report screens still compute in the renderer instead of `/api/reports/*`; `npm audit --omit=dev` advisories (backend 8, root 4) need major upgrades and approval; Day End screen has no cash-count field; Jameel Noori Nastaleeq not available; physical printing not tested.
 
 Report: `QA_COMPLETE_APPLICATION_VERIFICATION_REPORT.md`. Decision: INTEGRATED APPLICATION QA COMPLETED — APPROVED FOR E1. Stopped before E1.
+
+---
+
+## Pre-Electron Final Correction & Acceptance (2026-12-04)
+
+Scope: Pre-Electron Final Correction & Acceptance against baseline commit `4260a241c741226837781a1d2df2f4c1cb8619cb`. No Electron packaging, no installer, no GitHub push, no UI redesign, no Company Profile edits, and no reset of existing development database.
+
+### Changes Implemented
+1. **Date-Sensitive Frontend Tests (`frontend/src/tests/accountingReports.test.tsx`):**
+   - Replaced hardcoded `'2026-11-28'` voucher/report dates with `businessDate` read from `service.getSettings()` (matching `testFixtures.ts` `daysAgo(5)` opening balances), resolving the `cpv-j2-pass` and `cpv-use-6008` failures deterministically across calendar dates without weakening insufficient-funds validation.
+2. **Canonical Reporting Integration (`shared/`, `backend/src/modules/reports/`, `frontend/src/services/`, `frontend/src/mocks/`, `frontend/src/features/`):**
+   - Added canonical report DTOs (`DashboardReport`, `AccountLedgerReport`, `DailyTransactionsReport`, `ContactLedgerReport`, `ContactBalancesReport`, `EmployeeLedgerReport`, `StockReport`, `ProductLedgerReport`, `SalesSummaryReport`, `PurchaseSummaryReport`, `RecoveryReport`, `ExpensesDetailReport`) and 16 `IErpService` methods in `shared/src/types/domain.ts` and `shared/src/contracts/erpService.ts`.
+   - Implemented all 16 `/api/reports/*` endpoints in `frontend/src/services/httpErpService.ts` (and mirrored them in `frontend/src/mocks/mockErpService.ts` for isolated Vitest component tests).
+   - Added additive metadata/filter support in `backend/src/modules/reports/reports.routes.ts` & `reports.service.ts` (`search` on daily/sales/purchase reports so backend totals cover complete filtered datasets; `returnReason`, `nameUr`, `address`, `active`, `retailPrice`, `wholesalePrice` fields).
+   - Migrated all report screens (`FinancialStatementsPage`, `GeneralLedgerPage`, `DailyTransactionsPage`, `ContactLedgersReportPage`, `BalancesReportPage`, `InventoryReportsPage`, `TradingReportsPage`) to consume canonical `/api/reports/*` endpoints instead of aggregating raw list endpoints in the renderer.
+3. **Day End Counted Cash Integration (`shared/src/schemas/utilities.ts`, `frontend/src/features/utilities/DayEndPage.tsx`, `frontend/src/locales/en.json`, `ur.json`, `mockErpService.ts`):**
+   - Added Expected Closing Cash, Actual Physical Cash Count input, live Cash Variance (`Matched` / `Shortage` / `Excess`), required Variance Reason when non-zero, confirmation summary, history variance column, and View modal summary — wired to `POST /api/day-end/close` (`actualCashPaisa`, `varianceReason`) without auto-creating adjustment journals.
+4. **SQLite Connection Stability (`backend/src/config/env.ts`, `backend/src/lib/prisma.ts`):**
+   - Added `connection_limit=1&socket_timeout=30` to `resolveSqliteDatabaseUrl` and `PRAGMA busy_timeout = 15000` to prevent transient Windows SQLite lock timeouts during concurrent `VACUUM INTO` / backup-restore operations.
+5. **Dependency Security Audit (`npm audit --omit=dev`):**
+   - Root: 4 advisories (3 moderate: `i18next@24.2.3`, `uuid@8.3.2` via `exceljs@4.4.0`; 1 high: `zod@3.25.76`).
+   - Backend: 8 advisories (3 moderate: `glob@11.1.0`, `minimatch@10.2.6` via `swagger-jsdoc@6.3.0`; 5 high: `zod@3.24.1`, `deepmerge-ts@7.1.5`, `effect@3.21.0` via `prisma@6.19.3`).
+   - All remediations require unapproved major-version upgrades (`zod@4.x`, `i18next@27.x`, `prisma@7.x`, `exceljs@3.x` / `swagger-jsdoc@6.2.8` downgrades); none were force-installed. Exposure is mitigated by loopback-only binding, auth/RBAC, 1 MB JSON body limit, and `/docs` disabled in production.
+
+### Final Verification Results
+- Backend: `tsc --noEmit` (0), `eslint .` (0), `npm run build` (0), `prisma validate` (0), `prisma migrate status` (5 migrations up to date), `npx jest --runInBand` (**30/30 suites, 93/93 tests passed**).
+- Shared + Frontend: `npm run typecheck` (0), `npm run lint` (0 errors, 0 warnings), `npm run build` (0), `npm test` (**17/17 files, 75/75 unit tests passed**).
+- Real-Backend Integration: `npm run test:integration` (**2/2 files, 11/11 tests passed**, including all 16 `/api/reports/*` endpoints on Scenario A).
+- Browser E2E (`node frontend/e2e/scenarioA.e2e.mjs`): **32/32 steps, 73/73 figures, 0 console errors, 0 failed requests, 0 external requests — PASS**.
+- SQLite DB (`erp.db`): `PRAGMA integrity_check = ok`, `PRAGMA foreign_key_check = []`.
+
+**Decision:** PRE-ELECTRON ACCEPTANCE PASSED — APPROVED FOR PROMPT 11.

@@ -133,8 +133,8 @@ Same scenario through the production adapter with no browser: empty database →
 There was no database on this PC before this work; `backend/prisma/erp.db` was created empty by `prisma migrate deploy` (4 migrations). A copy was taken to `backend/prisma/backups/pre-I1-2026-12-03-erp.db` (git-ignored) and verified (`integrity_check = ok`, 0 users, 0 journals). **Honest note:** this copy was taken partway through the batch, not before the first change; the database was empty throughout and its SHA-256 was identical before and after all testing (`2251003a28f9faa4…`). No test wrote to it; every test used a temporary database.
 
 ## 7. Not done / limitations (carried to QA and later batches)
-- **Reports are computed in the renderer** from backend lists, not fetched from `/api/reports/*`. Figures agree, and no list endpoint truncates data, but SKILLS §3 prefers backend-computed trusted results. Recommended decision for QA: switch report screens to the report endpoints or record this as accepted.
-- **Sales list exposes cost** (`costPaisa`) to any user who can read sales; a user without the Profit page can therefore see cost through the API. To review in QA.
+- **Reports are computed in the renderer** from backend lists, not fetched from `/api/reports/*`. *(Resolved in Pre-Electron Final Correction 2026-12-04: all report screens now consume `/api/reports/*` via `HttpErpService`.)*
+- **Sales list exposes cost** (`costPaisa`) to any user who can read sales; a user without the Profit page can therefore see cost through the API. *(Resolved in QA `sensitiveData.ts` + Sales Summary endpoint.)*
 - **Backend prose error messages are English**; they appear untranslated in Urdu mode (keys are translated, free-text messages are not).
 - **Jameel Noori Nastaleeq is not installed on this PC**, so Urdu rendered in a fallback face here. No font was substituted or downloaded.
 - **Print / PDF** output was not exercised in the browser run (CSV and Excel were). No physical printer exists on this PC.

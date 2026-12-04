@@ -517,4 +517,123 @@ describe('Batch F7 — Utilities, RBAC, Day End, Backup/Restore & Full E2E Flow'
     );
     expect(resetAll.ok).toBe(true);
   });
+
+  it('enforces Day End counted cash, shortage/excess variance reason, duplicate close & closed-date lock', async () => {
+    const dayState = await service.getDayEndState();
+    expect(dayState.ok).toBe(true);
+    if (!dayState.ok) return;
+
+    const day1 = dayState.data.openDay.businessDate;
+    const expectedCash =
+      dayState.data.openDay.accounts.find((a) => a.accountCode === '1000')?.closingPaisa ?? 0;
+
+    // 1. Shortage without reason must fail
+    const shortageNoReason = await service.closeBusinessDay(
+      {
+        businessDate: day1,
+        hasActiveDraft: false,
+        createAutoBackup: false,
+        actualCashPaisa: Math.max(0, expectedCash - 500_00),
+      },
+      { requestId: 'dayend-shortage-noreason' },
+    );
+    expect(shortageNoReason.ok).toBe(false);
+    if (!shortageNoReason.ok) {
+      expect(shortageNoReason.error.message).toBe('utilities.cashVarianceReasonRequired');
+    }
+
+    // 2. Shortage with reason succeeds and creates no adjustment journal
+    const jrnBefore = await service.listJournalEntries();
+    const jrnCountBefore = jrnBefore.ok ? jrnBefore.data.length : 0;
+
+    const shortageOk = await service.closeBusinessDay(
+      {
+        businessDate: day1,
+        hasActiveDraft: false,
+        createAutoBackup: false,
+        actualCashPaisa: Math.max(0, expectedCash - 500_00),
+        varianceReason: 'Counter shortage verified',
+      },
+      { requestId: 'dayend-shortage-ok' },
+    );
+    expect(shortageOk.ok).toBe(true);
+    if (!shortageOk.ok) return;
+    expect(shortageOk.data.closedRecord.expectedCashPaisa).toBe(expectedCash);
+    expect(shortageOk.data.closedRecord.variancePaisa).toBe(
+      Math.max(0, expectedCash - 500_00) - expectedCash,
+    );
+    expect(shortageOk.data.closedRecord.varianceReason).toBe('Counter shortage verified');
+
+    const jrnAfter = await service.listJournalEntries();
+    expect(jrnAfter.ok && jrnAfter.data.length === jrnCountBefore).toBe(true);
+
+    // 3. Duplicate close of day1 fails
+    const dupClose = await service.closeBusinessDay(
+      {
+        businessDate: day1,
+        hasActiveDraft: false,
+        createAutoBackup: false,
+        actualCashPaisa: expectedCash,
+      },
+      { requestId: 'dayend-dup-1' },
+    );
+    expect(dupClose.ok).toBe(false);
+
+    // 4. Posting on closed day1 fails
+    const closedPost = await service.postVoucher(
+      {
+        voucherType: 'CPV',
+        date: day1,
+        cashBankAccountCode: '1000',
+        narration: 'Closed date post',
+        rows: [{ accountCode: '6-001', note: 'Rent', debit: '100', credit: '0' }],
+      },
+      { requestId: 'dayend-closed-post' },
+    );
+    expect(closedPost.ok).toBe(false);
+
+    // 5. Day 2: Excess with reason succeeds, then Day 3: Zero variance succeeds
+    const day2State = await service.getDayEndState();
+    expect(day2State.ok).toBe(true);
+    if (!day2State.ok) return;
+    const day2 = day2State.data.openDay.businessDate;
+    const day2Expected =
+      day2State.data.openDay.accounts.find((a) => a.accountCode === '1000')?.closingPaisa ?? 0;
+
+    const excessOk = await service.closeBusinessDay(
+      {
+        businessDate: day2,
+        hasActiveDraft: false,
+        createAutoBackup: false,
+        actualCashPaisa: day2Expected + 250_00,
+        varianceReason: 'Extra float found',
+      },
+      { requestId: 'dayend-excess-ok' },
+    );
+    expect(excessOk.ok).toBe(true);
+    if (excessOk.ok) {
+      expect(excessOk.data.closedRecord.variancePaisa).toBe(250_00);
+    }
+
+    const day3State = await service.getDayEndState();
+    expect(day3State.ok).toBe(true);
+    if (!day3State.ok) return;
+    const day3 = day3State.data.openDay.businessDate;
+    const day3Expected =
+      day3State.data.openDay.accounts.find((a) => a.accountCode === '1000')?.closingPaisa ?? 0;
+
+    const zeroOk = await service.closeBusinessDay(
+      {
+        businessDate: day3,
+        hasActiveDraft: false,
+        createAutoBackup: false,
+        actualCashPaisa: day3Expected,
+      },
+      { requestId: 'dayend-zero-ok' },
+    );
+    expect(zeroOk.ok).toBe(true);
+    if (zeroOk.ok) {
+      expect(zeroOk.data.closedRecord.variancePaisa).toBe(0);
+    }
+  });
 });

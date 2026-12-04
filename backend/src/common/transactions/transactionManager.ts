@@ -46,6 +46,10 @@ export async function runConsistentRead<T>(task: () => Promise<T>): Promise<T> {
   }
 }
 
+export async function runExclusiveDbOp<T>(task: () => Promise<T>): Promise<T> {
+  return serializeSqliteWrite(task);
+}
+
 function serializeSqliteWrite<T>(task: () => Promise<T>, bypassMaintenance = false): Promise<T> {
   const run = async () => {
     if (maintenanceActive && !bypassMaintenance) {

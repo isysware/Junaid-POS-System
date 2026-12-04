@@ -7,8 +7,14 @@ import {
   allocatePaymentOldestFirst,
   calculateFifoConsumption,
   companyProfileSchema,
+  composeLedgerNarration,
+  computeBalanceSheet,
+  computeContactPositionAtDate,
   computeOpenDaySummary,
+  computeProductStockAtDate,
+  computeProfitAndLoss,
   computeTradeBillTotals,
+  computeTrialBalance,
   contactUpsertSchema,
   convertEntryToBaseQty,
   dayEndCloseSchema,
@@ -46,14 +52,17 @@ import {
   resetDemoSchema,
   roundMoney,
   stockEventSchema,
+  sumAccountDrCr,
   toMinorUnits,
   unitSettingsSchema,
   upsertCoaAccountSchema,
   userPrivilegesSchema,
   userUpsertSchema,
+  type AccountLedgerReport,
   type AccountWithBalance,
   type AuthSession,
   type BackupRestoreSource,
+  type BalanceSheetReport,
   type BootstrapPayload,
   type BulkImportResult,
   type BulkImportRowInput,
@@ -61,18 +70,24 @@ import {
   type CommandMeta,
   type CompanyProfileInput,
   type Contact,
+  type ContactBalancesReport,
+  type ContactLedgerReport,
   type ContactRoleView,
   type ContactSideBalances,
   type ContactUpsertInput,
   type ContactUpsertOutcome,
+  type DailyTransactionsReport,
+  type DashboardReport,
   type DayClosingRecord,
   type DayEndCloseInput,
   type DemoBackupMeta,
   type DemoBackupType,
   type DemoUser,
   type Employee,
+  type EmployeeLedgerReport,
   type EmployeeUpsertInput,
   type ExpenseRecord,
+  type ExpensesDetailReport,
   type FifoLayer,
   type IErpService,
   type InventoryMovement,
@@ -98,21 +113,28 @@ import {
   type PostSaleReturnInput,
   type PostVoucherInput,
   type Product,
+  type ProductLedgerReport,
   type ProductStockSummary,
   type ProductUpsertInput,
+  type ProfitAndLossReport,
+  type PurchaseSummaryReport,
+  type RecoveryReport,
   type ResetDemoInput,
   type ReturnEvent,
   type ReturnLine,
   type RouteId,
+  type SalesSummaryReport,
   type ServiceResult,
   type SettlementRecord,
   type StaffBalanceSummary,
   type StaffSalaryAccrual,
   type StockEventInput,
+  type StockReport,
   type SupplierPurchaseReferenceEntry,
   type SupplierPurchaseReferencesPayload,
   type TradeDocument,
   type TradeDocumentLine,
+  type TrialBalanceReport,
   type UnitSettings,
   type UnitSettingsInput,
   type UpsertCoaAccountInput,
@@ -5140,6 +5162,15 @@ export class MockErpService implements IErpService {
         return { ok: false, error: { code: 'CONFLICT', message: 'utilities.futureEntriesBeforeClose' } };
       }
 
+      const cashAcc = summary.accounts.find((a) => a.accountCode === '1000');
+      const expectedCashPaisa = cashAcc ? cashAcc.closingPaisa : 0;
+      const actualCashPaisa = parsed.data.actualCashPaisa ?? expectedCashPaisa;
+      const variancePaisa = actualCashPaisa - expectedCashPaisa;
+      const varianceReason = parsed.data.varianceReason?.trim() ?? '';
+      if (variancePaisa !== 0 && !varianceReason) {
+        return { ok: false, error: { code: 'VALIDATION_ERROR', message: 'utilities.cashVarianceReasonRequired' } };
+      }
+
       const nextBusinessDate = getNextCalendarDate(openDate);
       const closedRecord: DayClosingRecord = {
         id: `close_${createRequestId().slice(0, 8)}`,
@@ -5148,7 +5179,15 @@ export class MockErpService implements IErpService {
         purchasesCount: summary.purchasesCount,
         returnsCount: summary.returnsCount,
         voucherCount: summary.voucherCount,
-        accounts: summary.accounts,
+        expectedCashPaisa,
+        actualCashPaisa,
+        variancePaisa,
+        ...(varianceReason ? { varianceReason } : {}),
+        accounts: summary.accounts.map((a) =>
+          a.accountCode === '1000'
+            ? { ...a, actualPaisa: actualCashPaisa, variancePaisa }
+            : a,
+        ),
         closedBy: actor.displayName,
         closedAt: new Date().toISOString(),
         autoBackupStatus: parsed.data.createAutoBackup && record.autoBackupEnabled ? 'saved' : 'skipped',
@@ -5450,5 +5489,730 @@ export class MockErpService implements IErpService {
         },
       };
     });
+  }
+
+  // ==================== Canonical Reports (Test Double) ====================
+
+  async getDashboardReport(filters?: {
+    fromDate?: string;
+    toDate?: string;
+  }): Promise<ServiceResult<DashboardReport>> {
+    const { record } = await readDemoWorkspace();
+    const actor = await this.getCurrentActor(record);
+    if (!actor) return { ok: false, error: { code: 'UNAUTHORIZED', message: 'common.accessDenied' } };
+
+    const scopedJournals = filters?.toDate
+      ? record.journal.filter((j) => j.date <= filters.toDate!)
+      : record.journal;
+    const pnl = computeProfitAndLoss(record.accounts, record.journal, filters?.fromDate, filters?.toDate);
+    const cashBankBalances = record.accounts
+      .filter((a) => a.isCashBank)
+      .map((a) => ({
+        code: a.code,
+        name: a.name,
+        balancePaisa: sumAccountDrCr(scopedJournals, a.code).signedPaisa,
+      }));
+    const docs = record.docs.filter(
+      (d) =>
+        !d.isOpening &&
+        (!filters?.fromDate || d.date >= filters.fromDate) &&
+        (!filters?.toDate || d.date <= filters.toDate),
+    );
+    const totalInvValuePaisa = record.fifoLayers.reduce((s, l) => s + l.remainingValuePaisa, 0);
+    const canSeeProfit = isRouteAllowed(actor, 'profit');
+    return {
+      ok: true,
+      data: {
+        businessDate: record.settings.businessDate,
+        filters: { fromDate: filters?.fromDate ?? null, toDate: filters?.toDate ?? null },
+        salesCount: docs.filter((d) => d.kind === 'sale' && !d.isOtherIncome).length,
+        purchasesCount: docs.filter((d) => d.kind === 'purchase').length,
+        netSalesPaisa: pnl.netSalesPaisa,
+        operatingExpensesPaisa: pnl.operatingExpensesPaisa,
+        ...(canSeeProfit
+          ? { cogsPaisa: pnl.cogsPaisa, grossProfitPaisa: pnl.grossProfitPaisa, netProfitPaisa: pnl.netProfitPaisa }
+          : {}),
+        cashBankBalances,
+        totalCashBankPaisa: cashBankBalances.reduce((s, a) => s + a.balancePaisa, 0),
+        receivablesPaisa: sumAccountDrCr(scopedJournals, '1100').signedPaisa,
+        payablesPaisa: -sumAccountDrCr(scopedJournals, '2000').signedPaisa,
+        inventoryGlPaisa: sumAccountDrCr(scopedJournals, '1200').signedPaisa,
+        fifoInventoryValuePaisa: totalInvValuePaisa,
+        lowStockAlerts: [],
+        recentDocuments: docs.slice(-10).reverse().map((d) => ({
+          id: d.id,
+          ref: d.ref,
+          kind: d.kind,
+          date: d.date,
+          totalPaisa: d.totalPaisa,
+          actorName: d.actorName,
+        })),
+      },
+    };
+  }
+
+  async getTrialBalanceReport(filters?: {
+    fromDate?: string;
+    toDate?: string;
+  }): Promise<ServiceResult<TrialBalanceReport>> {
+    const { record } = await readDemoWorkspace();
+    const actor = await this.getCurrentActor(record);
+    if (!actor) return { ok: false, error: { code: 'UNAUTHORIZED', message: 'common.accessDenied' } };
+    return {
+      ok: true,
+      data: computeTrialBalance(record.accounts, record.journal, filters?.fromDate, filters?.toDate),
+    };
+  }
+
+  async getProfitAndLossReport(filters?: {
+    fromDate?: string;
+    toDate?: string;
+  }): Promise<ServiceResult<ProfitAndLossReport>> {
+    const { record } = await readDemoWorkspace();
+    const actor = await this.getCurrentActor(record);
+    if (!actor) return { ok: false, error: { code: 'UNAUTHORIZED', message: 'common.accessDenied' } };
+    return {
+      ok: true,
+      data: computeProfitAndLoss(record.accounts, record.journal, filters?.fromDate, filters?.toDate),
+    };
+  }
+
+  async getBalanceSheetReport(filters?: {
+    fromDate?: string;
+    toDate?: string;
+  }): Promise<ServiceResult<BalanceSheetReport>> {
+    const { record } = await readDemoWorkspace();
+    const actor = await this.getCurrentActor(record);
+    if (!actor) return { ok: false, error: { code: 'UNAUTHORIZED', message: 'common.accessDenied' } };
+    return {
+      ok: true,
+      data: computeBalanceSheet(record.accounts, record.journal, filters?.fromDate, filters?.toDate),
+    };
+  }
+
+  async getGeneralLedgerReport(filters: {
+    accountCode: string;
+    fromDate?: string;
+    toDate?: string;
+  }): Promise<ServiceResult<AccountLedgerReport>> {
+    const { record } = await readDemoWorkspace();
+    const actor = await this.getCurrentActor(record);
+    if (!actor) return { ok: false, error: { code: 'UNAUTHORIZED', message: 'common.accessDenied' } };
+    const account = record.accounts.find((a) => a.code === filters.accountCode);
+    if (!account) return { ok: false, error: { code: 'NOT_FOUND', message: 'Account not found' } };
+
+    const asOf = filters.toDate ? record.journal.filter((j) => j.date <= filters.toDate!) : record.journal;
+    const before = filters.fromDate ? asOf.filter((j) => j.date < filters.fromDate!) : [];
+    const period = filters.fromDate ? asOf.filter((j) => j.date >= filters.fromDate!) : asOf;
+    const openingSignedPaisa = sumAccountDrCr(before, account.code).signedPaisa;
+    let running = openingSignedPaisa;
+    let periodDebitPaisa = 0;
+    let periodCreditPaisa = 0;
+    const rows: AccountLedgerReport['rows'] = [];
+    for (const j of period) {
+      for (const l of j.lines) {
+        if (l.accountCode !== account.code) continue;
+        periodDebitPaisa += l.debitPaisa;
+        periodCreditPaisa += l.creditPaisa;
+        running += l.debitPaisa - l.creditPaisa;
+        rows.push({
+          entryId: j.id,
+          ref: j.ref,
+          date: j.date,
+          type: j.type,
+          description: composeLedgerNarration(j.desc, l.note),
+          debitPaisa: l.debitPaisa,
+          creditPaisa: l.creditPaisa,
+          runningSignedPaisa: running,
+          actorName: j.actorName,
+        });
+      }
+    }
+    return {
+      ok: true,
+      data: {
+        account,
+        cashBankAccounts: record.accounts.filter((a) => a.isCashBank),
+        filters: { fromDate: filters.fromDate ?? null, toDate: filters.toDate ?? null },
+        openingSignedPaisa,
+        periodDebitPaisa,
+        periodCreditPaisa,
+        closingSignedPaisa: running,
+        rows,
+      },
+    };
+  }
+
+  async getCashBookReport(filters?: {
+    accountCode?: string;
+    fromDate?: string;
+    toDate?: string;
+  }): Promise<ServiceResult<AccountLedgerReport>> {
+    return this.getGeneralLedgerReport({
+      accountCode: filters?.accountCode ?? '1000',
+      fromDate: filters?.fromDate,
+      toDate: filters?.toDate,
+    });
+  }
+
+  async getDailyTransactionsReport(filters?: {
+    fromDate?: string;
+    toDate?: string;
+    entryType?: string;
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  }): Promise<ServiceResult<DailyTransactionsReport>> {
+    const { record } = await readDemoWorkspace();
+    const actor = await this.getCurrentActor(record);
+    if (!actor) return { ok: false, error: { code: 'UNAUTHORIZED', message: 'common.accessDenied' } };
+    const q = filters?.search?.trim().toLowerCase();
+    const filtered = record.journal.filter(
+      (j) =>
+        (!filters?.fromDate || j.date >= filters.fromDate) &&
+        (!filters?.toDate || j.date <= filters.toDate) &&
+        (!filters?.entryType || j.type === filters.entryType) &&
+        (!q || `${j.ref} ${j.type} ${j.desc} ${j.actorName}`.toLowerCase().includes(q)),
+    );
+    const totalDebitPaisa = filtered.reduce(
+      (acc, j) => acc + j.lines.reduce((la, l) => la + l.debitPaisa, 0),
+      0,
+    );
+    const totalCreditPaisa = filtered.reduce(
+      (acc, j) => acc + j.lines.reduce((la, l) => la + l.creditPaisa, 0),
+      0,
+    );
+    const page = Math.max(1, filters?.page ?? 1);
+    const pageSize = Math.min(200, Math.max(1, filters?.pageSize ?? 50));
+    const start = (page - 1) * pageSize;
+    return {
+      ok: true,
+      data: {
+        totalCount: filtered.length,
+        page,
+        pageSize,
+        totalDebitPaisa,
+        totalCreditPaisa,
+        rows: filtered.slice(start, start + pageSize),
+      },
+    };
+  }
+
+  async getContactLedgerReport(filters: {
+    contactId: string;
+    roleScope: 'client' | 'supplier' | 'party';
+    fromDate?: string;
+    toDate?: string;
+  }): Promise<ServiceResult<ContactLedgerReport>> {
+    const { record } = await readDemoWorkspace();
+    const actor = await this.getCurrentActor(record);
+    if (!actor) return { ok: false, error: { code: 'UNAUTHORIZED', message: 'common.accessDenied' } };
+    const contact = record.contacts.find((c) => c.id === filters.contactId);
+    if (!contact) return { ok: false, error: { code: 'NOT_FOUND', message: 'Contact not found' } };
+
+    const prevDate = filters.fromDate
+      ? new Date(new Date(`${filters.fromDate}T00:00:00Z`).getTime() - 86400_000)
+          .toISOString()
+          .slice(0, 10)
+      : undefined;
+    const opening = prevDate
+      ? computeContactPositionAtDate(contact.id, record.journal, prevDate, filters.roleScope)
+      : {
+          receivablePaisa: 0,
+          payablePaisa: 0,
+          netPositionPaisa: 0,
+          sides: {
+            contactId: contact.id,
+            receivableArPaisa: 0,
+            payableApPaisa: 0,
+            customerAdvancePaisa: 0,
+            supplierAdvancePaisa: 0,
+          },
+        };
+    const closing = computeContactPositionAtDate(contact.id, record.journal, filters.toDate, filters.roleScope);
+    const targetCodes =
+      filters.roleScope === 'client'
+        ? new Set(['1100', '2010'])
+        : filters.roleScope === 'supplier'
+          ? new Set(['2000', '1110'])
+          : new Set(['1100', '2000', '2010', '1110']);
+    const reasonByRef = new Map<string, string>();
+    for (const d of record.docs) {
+      for (const ret of d.returns) {
+        if (ret.reason) reasonByRef.set(ret.returnRef, ret.reason);
+      }
+    }
+    const rows: ContactLedgerReport['rows'] = [];
+    for (const j of record.journal) {
+      if (j.contactId !== contact.id) continue;
+      if (filters.fromDate && j.date < filters.fromDate) continue;
+      if (filters.toDate && j.date > filters.toDate) continue;
+      const returnReason = reasonByRef.get(j.ref);
+      for (const l of j.lines) {
+        if (!targetCodes.has(l.accountCode)) continue;
+        rows.push({
+          entryId: j.id,
+          ref: j.ref,
+          date: j.date,
+          type: j.type,
+          accountCode: l.accountCode,
+          description: composeLedgerNarration(j.desc, l.note),
+          ...(returnReason ? { returnReason } : {}),
+          debitPaisa: l.debitPaisa,
+          creditPaisa: l.creditPaisa,
+          actorName: j.actorName,
+        });
+      }
+    }
+    return {
+      ok: true,
+      data: {
+        contact: {
+          id: contact.id,
+          code: contact.code,
+          name: contact.name,
+          nameUr: contact.nameUr,
+          address: contact.address,
+          phone: contact.phone,
+        },
+        roleScope: filters.roleScope,
+        opening,
+        closing,
+        rows,
+      },
+    };
+  }
+
+  async getContactBalancesReport(filters: {
+    roleScope: 'client' | 'supplier' | 'party';
+    asOfDate?: string;
+    search?: string;
+  }): Promise<ServiceResult<ContactBalancesReport>> {
+    const { record } = await readDemoWorkspace();
+    const actor = await this.getCurrentActor(record);
+    if (!actor) return { ok: false, error: { code: 'UNAUTHORIZED', message: 'common.accessDenied' } };
+    const q = filters.search?.trim().toLowerCase();
+    const rows = record.contacts
+      .filter((c) => {
+        if (filters.roleScope === 'client' && !c.isCustomer) return false;
+        if (filters.roleScope === 'supplier' && !c.isSupplier) return false;
+        if (filters.roleScope === 'party' && !(c.isCustomer && c.isSupplier)) return false;
+        if (q && !`${c.code} ${c.name} ${c.nameUr} ${c.phone} ${c.address}`.toLowerCase().includes(q)) return false;
+        return true;
+      })
+      .map((c) => {
+        const pos = computeContactPositionAtDate(c.id, record.journal, filters.asOfDate, filters.roleScope);
+        return {
+          ...pos.sides,
+          code: c.code,
+          name: c.name,
+          nameUr: c.nameUr,
+          phone: c.phone,
+          address: c.address,
+          active: c.active,
+          receivablePaisa: pos.receivablePaisa,
+          payablePaisa: pos.payablePaisa,
+        };
+      });
+    return {
+      ok: true,
+      data: {
+        roleScope: filters.roleScope,
+        asOfDate: filters.asOfDate ?? null,
+        totals: {
+          receivableArPaisa: rows.reduce((s, r) => s + r.receivableArPaisa, 0),
+          payableApPaisa: rows.reduce((s, r) => s + r.payableApPaisa, 0),
+          customerAdvancePaisa: rows.reduce((s, r) => s + r.customerAdvancePaisa, 0),
+          supplierAdvancePaisa: rows.reduce((s, r) => s + r.supplierAdvancePaisa, 0),
+        },
+        rows,
+      },
+    };
+  }
+
+  async getEmployeeLedgerReport(filters?: {
+    employeeId?: string;
+    fromDate?: string;
+    toDate?: string;
+  }): Promise<ServiceResult<EmployeeLedgerReport>> {
+    const { record } = await readDemoWorkspace();
+    const actor = await this.getCurrentActor(record);
+    if (!actor) return { ok: false, error: { code: 'UNAUTHORIZED', message: 'common.accessDenied' } };
+    const employees = filters?.employeeId
+      ? record.employees.filter((e) => e.id === filters.employeeId)
+      : record.employees;
+    const summaries = employees.map((emp) => {
+      const pos = computeContactPositionAtDate(emp.id, record.journal, filters?.toDate, 'employee');
+      return {
+        employeeId: emp.id,
+        code: emp.code,
+        name: emp.name,
+        staffAdvancePaisa: pos.sides.receivableArPaisa,
+        salaryPayablePaisa: pos.sides.payableApPaisa,
+      };
+    });
+    const empIds = new Set(employees.map((e) => e.id));
+    const entries = record.journal.filter(
+      (j) =>
+        j.contactId &&
+        empIds.has(j.contactId) &&
+        (!filters?.fromDate || j.date >= filters.fromDate) &&
+        (!filters?.toDate || j.date <= filters.toDate),
+    );
+    const accruals = record.salaryAccruals.filter(
+      (a) =>
+        (!filters?.employeeId || a.employeeId === filters.employeeId) &&
+        (!filters?.fromDate || a.date >= filters.fromDate) &&
+        (!filters?.toDate || a.date <= filters.toDate),
+    );
+    return {
+      ok: true,
+      data: {
+        summaries,
+        totals: {
+          staffAdvancePaisa: summaries.reduce((s, x) => s + x.staffAdvancePaisa, 0),
+          salaryPayablePaisa: summaries.reduce((s, x) => s + x.salaryPayablePaisa, 0),
+        },
+        accruals: accruals.map((a) => ({
+          id: a.id,
+          ref: a.ref,
+          employeeId: a.employeeId,
+          date: a.date,
+          amountPaisa: a.amountPaisa,
+          paidPaisa: a.paidPaisa,
+          note: a.note,
+        })),
+        entries,
+      },
+    };
+  }
+
+  async getStockReport(filters?: {
+    asOfDate?: string;
+    category?: string;
+    search?: string;
+  }): Promise<ServiceResult<StockReport>> {
+    const { record } = await readDemoWorkspace();
+    const actor = await this.getCurrentActor(record);
+    if (!actor) return { ok: false, error: { code: 'UNAUTHORIZED', message: 'common.accessDenied' } };
+    const q = filters?.search?.trim().toLowerCase();
+    const rows = record.products
+      .filter(
+        (p) =>
+          (!filters?.category || p.category === filters.category) &&
+          (!q || `${p.name} ${p.nameUr} ${p.sku} ${p.barcode}`.toLowerCase().includes(q)),
+      )
+      .map((p) => {
+        const hist = computeProductStockAtDate(
+          p.id,
+          record.inventoryMovements,
+          filters?.asOfDate ?? record.settings.businessDate,
+        );
+        return {
+          productId: p.id,
+          sku: p.sku,
+          name: p.name,
+          nameUr: p.nameUr,
+          barcode: p.barcode,
+          category: p.category,
+          unit: p.unit,
+          retailPrice: p.retail,
+          wholesalePrice: p.wholesale,
+          active: p.active,
+          onHandQty: hist.qtyText,
+          totalValuePaisa: hist.valuePaisa,
+          avgCostPaisa: hist.costRatePaisa,
+          minStockQty: p.minStock,
+        };
+      });
+    return {
+      ok: true,
+      data: {
+        asOfDate: filters?.asOfDate ?? null,
+        totalValuePaisa: rows.reduce((s, r) => s + r.totalValuePaisa, 0),
+        rows,
+      },
+    };
+  }
+
+  async getProductLedgerReport(filters: {
+    productId: string;
+    fromDate?: string;
+    toDate?: string;
+  }): Promise<ServiceResult<ProductLedgerReport>> {
+    const { record } = await readDemoWorkspace();
+    const actor = await this.getCurrentActor(record);
+    if (!actor) return { ok: false, error: { code: 'UNAUTHORIZED', message: 'common.accessDenied' } };
+    const product = record.products.find((p) => p.id === filters.productId);
+    if (!product) return { ok: false, error: { code: 'NOT_FOUND', message: 'Product not found' } };
+    const scoped = record.inventoryMovements
+      .filter((m) => m.productId === product.id && (!filters.toDate || m.date <= filters.toDate))
+      .slice()
+      .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt));
+    const prevDate = filters.fromDate
+      ? new Date(new Date(`${filters.fromDate}T00:00:00Z`).getTime() - 86400_000)
+          .toISOString()
+          .slice(0, 10)
+      : undefined;
+    const opening = prevDate
+      ? computeProductStockAtDate(product.id, scoped, prevDate)
+      : { qtyDec: new Decimal(0), qtyText: '0', valuePaisa: 0, costRatePaisa: 0 };
+    const period = filters.fromDate ? scoped.filter((m) => m.date >= filters.fromDate!) : scoped;
+    let runningQty = opening.qtyDec;
+    let runningVal = opening.valuePaisa;
+    const rows = period.map((m) => {
+      const ch = new Decimal(m.qtyChange);
+      runningQty = qtyRound(runningQty.plus(ch));
+      if (ch.gt(0)) runningVal += m.costPaisa;
+      else if (ch.lt(0)) runningVal -= m.costPaisa;
+      return {
+        ...m,
+        runningQty: runningQty.toString(),
+        runningValuePaisa: runningVal,
+      };
+    });
+    return {
+      ok: true,
+      data: {
+        product: { id: product.id, sku: product.sku, name: product.name, unit: product.unit },
+        openingQty: opening.qtyText,
+        openingValuePaisa: opening.valuePaisa,
+        closingQty: runningQty.toString(),
+        closingValuePaisa: runningVal,
+        rows,
+      },
+    };
+  }
+
+  async getSalesSummaryReport(filters?: {
+    fromDate?: string;
+    toDate?: string;
+    saleType?: 'Retail' | 'Wholesale';
+    contactId?: string;
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  }): Promise<ServiceResult<SalesSummaryReport>> {
+    const { record } = await readDemoWorkspace();
+    const actor = await this.getCurrentActor(record);
+    if (!actor) return { ok: false, error: { code: 'UNAUTHORIZED', message: 'common.accessDenied' } };
+    const q = filters?.search?.trim().toLowerCase();
+    const contactMap = new Map(record.contacts.map((c) => [c.id, c]));
+    const docs = record.docs
+      .filter((d) => {
+        if (d.kind !== 'sale' || d.isOpening || d.isOtherIncome) return false;
+        if (filters?.saleType && d.saleType !== filters.saleType) return false;
+        if (filters?.contactId && d.contactId !== filters.contactId) return false;
+        if (filters?.fromDate && d.date < filters.fromDate) return false;
+        if (filters?.toDate && d.date > filters.toDate) return false;
+        if (q) {
+          const c = contactMap.get(d.contactId);
+          const text = `${d.ref} ${d.printName ?? ''} ${d.actorName} ${c?.name ?? ''} ${c?.nameUr ?? ''}`.toLowerCase();
+          if (!text.includes(q)) return false;
+        }
+        return true;
+      })
+      .slice()
+      .reverse();
+    let grossSalesPaisa = 0;
+    let discountsPaisa = 0;
+    let chargesPaisa = 0;
+    let returnsPaisa = 0;
+    let netSalesPaisa = 0;
+    let retailSalesPaisa = 0;
+    let wholesaleSalesPaisa = 0;
+    let cogsPaisa = 0;
+    let paidPaisa = 0;
+    for (const d of docs) {
+      const retTotal = d.returns.reduce((s, r) => s + r.totalPaisa, 0);
+      const retCost = d.returns.reduce((s, r) => s + r.costPaisa, 0);
+      const docNet = d.netPaisa - retTotal;
+      grossSalesPaisa += d.grossPaisa;
+      discountsPaisa += d.itemDiscountPaisa + d.billDiscountPaisa;
+      chargesPaisa += d.chargesPaisa;
+      returnsPaisa += retTotal;
+      netSalesPaisa += docNet;
+      if (d.saleType === 'Wholesale') wholesaleSalesPaisa += docNet;
+      else retailSalesPaisa += docNet;
+      cogsPaisa += (d.costPaisa ?? 0) - retCost;
+      paidPaisa += d.paidPaisa;
+    }
+    const page = Math.max(1, filters?.page ?? 1);
+    const pageSize = Math.min(200, Math.max(1, filters?.pageSize ?? 50));
+    const start = (page - 1) * pageSize;
+    return {
+      ok: true,
+      data: {
+        totalCount: docs.length,
+        page,
+        pageSize,
+        totals: {
+          grossSalesPaisa,
+          discountsPaisa,
+          chargesPaisa,
+          returnsPaisa,
+          netSalesPaisa,
+          retailSalesPaisa,
+          wholesaleSalesPaisa,
+          cogsPaisa,
+          grossProfitPaisa: netSalesPaisa - cogsPaisa,
+          paidPaisa,
+        },
+        rows: docs.slice(start, start + pageSize).map((d) => ({
+          id: d.id,
+          ref: d.ref,
+          date: d.date,
+          saleType: d.saleType ?? null,
+          contactId: d.contactId || null,
+          totalPaisa: d.totalPaisa,
+          paidPaisa: d.paidPaisa,
+          costPaisa: d.costPaisa ?? 0,
+          returnedPaisa: d.returns.reduce((s, r) => s + r.totalPaisa, 0),
+          actorName: d.actorName,
+        })),
+      },
+    };
+  }
+
+  async getPurchaseSummaryReport(filters?: {
+    fromDate?: string;
+    toDate?: string;
+    contactId?: string;
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  }): Promise<ServiceResult<PurchaseSummaryReport>> {
+    const { record } = await readDemoWorkspace();
+    const actor = await this.getCurrentActor(record);
+    if (!actor) return { ok: false, error: { code: 'UNAUTHORIZED', message: 'common.accessDenied' } };
+    const q = filters?.search?.trim().toLowerCase();
+    const contactMap = new Map(record.contacts.map((c) => [c.id, c]));
+    const docs = record.docs
+      .filter((d) => {
+        if (d.kind !== 'purchase' || d.isOpening) return false;
+        if (filters?.contactId && d.contactId !== filters.contactId) return false;
+        if (filters?.fromDate && d.date < filters.fromDate) return false;
+        if (filters?.toDate && d.date > filters.toDate) return false;
+        if (q) {
+          const c = contactMap.get(d.contactId);
+          const text = `${d.ref} ${d.supplierRef ?? ''} ${d.actorName} ${c?.name ?? ''} ${c?.nameUr ?? ''}`.toLowerCase();
+          if (!text.includes(q)) return false;
+        }
+        return true;
+      })
+      .slice()
+      .reverse();
+    let grossPurchasesPaisa = 0;
+    let discountsPaisa = 0;
+    let returnsPaisa = 0;
+    let netPurchasesPaisa = 0;
+    let paidPaisa = 0;
+    for (const d of docs) {
+      const retTotal = d.returns.reduce((s, r) => s + r.totalPaisa, 0);
+      grossPurchasesPaisa += d.grossPaisa;
+      discountsPaisa += d.itemDiscountPaisa + d.billDiscountPaisa;
+      returnsPaisa += retTotal;
+      netPurchasesPaisa += d.totalPaisa - retTotal;
+      paidPaisa += d.paidPaisa;
+    }
+    const page = Math.max(1, filters?.page ?? 1);
+    const pageSize = Math.min(200, Math.max(1, filters?.pageSize ?? 50));
+    const start = (page - 1) * pageSize;
+    return {
+      ok: true,
+      data: {
+        totalCount: docs.length,
+        page,
+        pageSize,
+        totals: {
+          grossPurchasesPaisa,
+          discountsPaisa,
+          returnsPaisa,
+          netPurchasesPaisa,
+          paidPaisa,
+        },
+        rows: docs.slice(start, start + pageSize).map((d) => ({
+          id: d.id,
+          ref: d.ref,
+          date: d.date,
+          contactId: d.contactId || null,
+          supplierRef: d.supplierRef ?? null,
+          supplierPurchaseRef: d.supplierPurchaseRef ?? null,
+          totalPaisa: d.totalPaisa,
+          paidPaisa: d.paidPaisa,
+          returnedPaisa: d.returns.reduce((s, r) => s + r.totalPaisa, 0),
+          actorName: d.actorName,
+        })),
+      },
+    };
+  }
+
+  async getRecoveryReport(filters?: {
+    fromDate?: string;
+    toDate?: string;
+    contactId?: string;
+  }): Promise<ServiceResult<RecoveryReport>> {
+    const { record } = await readDemoWorkspace();
+    const actor = await this.getCurrentActor(record);
+    if (!actor) return { ok: false, error: { code: 'UNAUTHORIZED', message: 'common.accessDenied' } };
+    const rows = record.settlements
+      .filter(
+        (s) =>
+          s.kind === 'Receipt' &&
+          (s.allocationKind === 'document' || s.allocationKind === 'opening') &&
+          (!filters?.contactId || s.contactId === filters.contactId) &&
+          (!filters?.fromDate || s.date >= filters.fromDate) &&
+          (!filters?.toDate || s.date <= filters.toDate),
+      )
+      .map((s) => ({
+        id: s.id,
+        ref: s.ref,
+        date: s.date,
+        contactId: s.contactId,
+        docId: s.docId ?? null,
+        accountCode: s.accountCode,
+        amountPaisa: s.amountPaisa,
+      }));
+    return {
+      ok: true,
+      data: {
+        totalRecoveredPaisa: rows.reduce((sum, r) => sum + r.amountPaisa, 0),
+        rows,
+      },
+    };
+  }
+
+  async getExpensesDetailReport(filters?: {
+    fromDate?: string;
+    toDate?: string;
+    accountCode?: string;
+  }): Promise<ServiceResult<ExpensesDetailReport>> {
+    const { record } = await readDemoWorkspace();
+    const actor = await this.getCurrentActor(record);
+    if (!actor) return { ok: false, error: { code: 'UNAUTHORIZED', message: 'common.accessDenied' } };
+    const pnl = computeProfitAndLoss(record.accounts, record.journal, filters?.fromDate, filters?.toDate);
+    const expenses = record.expenses.filter(
+      (e) =>
+        (!filters?.accountCode || e.accountCode === filters.accountCode) &&
+        (!filters?.fromDate || e.date >= filters.fromDate) &&
+        (!filters?.toDate || e.date <= filters.toDate),
+    );
+    return {
+      ok: true,
+      data: {
+        operatingExpensesPaisa: pnl.operatingExpensesPaisa,
+        operatingExpenseLines: pnl.operatingExpenseLines,
+        rows: expenses.map((e) => ({
+          id: e.id,
+          ref: e.ref,
+          date: e.date,
+          accountCode: e.accountCode,
+          paymentAccountCode: e.paymentAccountCode,
+          amountPaisa: e.amountPaisa,
+          note: e.description,
+          actorName: e.actorName,
+        })),
+      },
+    };
   }
 }

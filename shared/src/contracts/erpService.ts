@@ -1,35 +1,50 @@
 import type {
+  AccountLedgerReport,
   AccountWithBalance,
   AuthSession,
   BackupRestoreSource,
+  BalanceSheetReport,
   BulkImportResult,
   BulkImportRowInput,
   ChartAccount,
   CommandMeta,
   Contact,
+  ContactBalancesReport,
+  ContactLedgerReport,
   ContactRoleView,
   ContactSideBalances,
+  DailyTransactionsReport,
+  DashboardReport,
   DayClosingRecord,
   DemoBackupMeta,
   DemoBackupType,
   DemoUser,
   Employee,
+  EmployeeLedgerReport,
   ExpenseRecord,
+  ExpensesDetailReport,
   InventoryMovement,
   JournalEntry,
   OpenDaySummary,
   OpenItemPreview,
   PaymentRouteKind,
   Product,
+  ProductLedgerReport,
   ProductStockSummary,
+  ProfitAndLossReport,
+  PurchaseSummaryReport,
+  RecoveryReport,
   ReturnEvent,
   RouteId,
+  SalesSummaryReport,
   ServiceResult,
   SettlementRecord,
   StaffBalanceSummary,
   StaffSalaryAccrual,
+  StockReport,
   SupplierPurchaseReferencesPayload,
   TradeDocument,
+  TrialBalanceReport,
   UnitSettings,
   WorkspaceSettings,
 } from '../types/domain';
@@ -308,4 +323,81 @@ export interface IErpService {
     input: ResetDemoInput,
     meta: CommandMeta,
   ): Promise<ServiceResult<BootstrapPayload>>;
+
+  // Canonical Reports (/api/reports/*)
+  getDashboardReport(filters?: { fromDate?: string; toDate?: string }): Promise<ServiceResult<DashboardReport>>;
+  getTrialBalanceReport(filters?: { fromDate?: string; toDate?: string }): Promise<ServiceResult<TrialBalanceReport>>;
+  getProfitAndLossReport(filters?: { fromDate?: string; toDate?: string }): Promise<ServiceResult<ProfitAndLossReport>>;
+  getBalanceSheetReport(filters?: { fromDate?: string; toDate?: string }): Promise<ServiceResult<BalanceSheetReport>>;
+  getGeneralLedgerReport(filters: {
+    accountCode: string;
+    fromDate?: string;
+    toDate?: string;
+  }): Promise<ServiceResult<AccountLedgerReport>>;
+  getCashBookReport(filters?: {
+    accountCode?: string;
+    fromDate?: string;
+    toDate?: string;
+  }): Promise<ServiceResult<AccountLedgerReport>>;
+  getDailyTransactionsReport(filters?: {
+    fromDate?: string;
+    toDate?: string;
+    entryType?: string;
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  }): Promise<ServiceResult<DailyTransactionsReport>>;
+  getContactLedgerReport(filters: {
+    contactId: string;
+    roleScope: 'client' | 'supplier' | 'party';
+    fromDate?: string;
+    toDate?: string;
+  }): Promise<ServiceResult<ContactLedgerReport>>;
+  getContactBalancesReport(filters: {
+    roleScope: 'client' | 'supplier' | 'party';
+    asOfDate?: string;
+    search?: string;
+  }): Promise<ServiceResult<ContactBalancesReport>>;
+  getEmployeeLedgerReport(filters?: {
+    employeeId?: string;
+    fromDate?: string;
+    toDate?: string;
+  }): Promise<ServiceResult<EmployeeLedgerReport>>;
+  getStockReport(filters?: {
+    asOfDate?: string;
+    category?: string;
+    search?: string;
+  }): Promise<ServiceResult<StockReport>>;
+  getProductLedgerReport(filters: {
+    productId: string;
+    fromDate?: string;
+    toDate?: string;
+  }): Promise<ServiceResult<ProductLedgerReport>>;
+  getSalesSummaryReport(filters?: {
+    fromDate?: string;
+    toDate?: string;
+    saleType?: 'Retail' | 'Wholesale';
+    contactId?: string;
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  }): Promise<ServiceResult<SalesSummaryReport>>;
+  getPurchaseSummaryReport(filters?: {
+    fromDate?: string;
+    toDate?: string;
+    contactId?: string;
+    search?: string;
+    page?: number;
+    pageSize?: number;
+  }): Promise<ServiceResult<PurchaseSummaryReport>>;
+  getRecoveryReport(filters?: {
+    fromDate?: string;
+    toDate?: string;
+    contactId?: string;
+  }): Promise<ServiceResult<RecoveryReport>>;
+  getExpensesDetailReport(filters?: {
+    fromDate?: string;
+    toDate?: string;
+    accountCode?: string;
+  }): Promise<ServiceResult<ExpensesDetailReport>>;
 }

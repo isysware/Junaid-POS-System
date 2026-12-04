@@ -65,6 +65,8 @@ export const dayEndCloseSchema = z.object({
   businessDate: z.string().refine(isValidDateString, { message: 'validation.invalidDate' }),
   hasActiveDraft: z.boolean().default(false),
   createAutoBackup: z.boolean().default(true),
+  actualCashPaisa: z.number().int().min(0, 'utilities.invalidPhysicalCashAmount').optional(),
+  varianceReason: z.string().trim().max(240).optional(),
 });
 
 export type DayEndCloseInput = z.infer<typeof dayEndCloseSchema>;

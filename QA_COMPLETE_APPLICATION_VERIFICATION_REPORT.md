@@ -260,3 +260,36 @@ No frontend application source was changed in this batch. Nothing was committed 
 ## 13. Final decision
 
 INTEGRATED APPLICATION QA COMPLETED — APPROVED FOR E1
+
+---
+
+## 14. Pre-Electron Final Correction & Acceptance Addendum (2026-12-04)
+
+### 14.1 Corrections Applied
+1. **Date-Sensitive Frontend Tests (`frontend/src/tests/accountingReports.test.tsx`):** Replaced hardcoded `'2026-11-28'` voucher/report dates with `businessDate` from `service.getSettings()` (matching `testFixtures.ts` `daysAgo(5)` opening balances), fixing `cpv-j2-pass` and `cpv-use-6008` deterministically across calendar dates without altering insufficient-funds or accounting rules.
+2. **Canonical Reporting Integration:** All frontend report screens (`FinancialStatementsPage`, `GeneralLedgerPage`, `DailyTransactionsPage`, `ContactLedgersReportPage`, `BalancesReportPage`, `InventoryReportsPage`, `TradingReportsPage`) now consume the canonical `/api/reports/*` endpoints via `IErpService` / `HttpErpService` (with `MockErpService` mirrored for isolated Vitest component tests). Added `search` filtering on daily/sales/purchase backend report queries so backend totals always reflect the complete filtered dataset.
+3. **Day End Counted Cash Integration:** Added Expected Closing Cash (`1000`), Actual Physical Cash Count input, live Cash Variance (`Matched` / `Shortage` / `Excess`), required Variance Reason when non-zero, confirmation summary, history variance column, and View modal summary in `DayEndPage.tsx` (with `dayEndCloseSchema` & `MockErpService` parity), without auto-creating unauthorized adjustment journals.
+4. **SQLite Stability (`backend/src/config/env.ts`, `backend/src/lib/prisma.ts`):** Added `connection_limit=1&socket_timeout=30` to `resolveSqliteDatabaseUrl` and `PRAGMA busy_timeout = 15000` to prevent transient Windows SQLite lock timeouts during concurrent `VACUUM INTO` / backup-restore operations.
+
+### 14.2 Dependency Security Advisory Classification (`npm audit --omit=dev`)
+| Scope | Package | Installed | Severity | Runtime Exposure | Compatible Non-Breaking Fix | Breaking Upgrade Required |
+|---|---|---|---|---|---|---|
+| Root | `i18next` | `24.2.3` | Moderate | Low (local static `en.json`/`ur.json` only) | None | `i18next@27.2.10` (major) |
+| Root | `uuid` (via `exceljs@4.4.0`) | `8.3.2` | Moderate | Low (client XLSX export only; no external `buf` input) | None | `exceljs@3.4.0` (downgrade) |
+| Root | `zod` | `3.25.76` | High | Low (local IPC/HTTP schemas; 1 MB body limit) | None | `zod@4.6.7` (major) |
+| Backend | `zod` | `3.24.1` | High | Low (loopback-only; auth + 1 MB body limit) | None | `zod@4.6.7` (major) |
+| Backend | `deepmerge-ts` (via `prisma@6.19.3`) | `7.1.5` | High | Minimal (Prisma CLI / config) | None | `prisma@7.10.1` (major) |
+| Backend | `effect` (via `@prisma/config`) | `3.21.0` | High | Minimal (Prisma CLI / config) | None | `prisma@7.10.1` (major) |
+| Backend | `glob` (via `swagger-jsdoc@6.3.0`) | `11.1.0` | Moderate | None in production (`/docs` disabled in prod) | None | `swagger-jsdoc@6.2.8` (downgrade) |
+| Backend | `minimatch` (via `swagger-jsdoc@6.3.0`) | `10.2.6` | Moderate | None in production (`/docs` disabled in prod) | None | `swagger-jsdoc@6.2.8` (downgrade) |
+
+*Action taken:* No `npm audit fix --force` or unapproved major-version upgrades were executed.
+
+### 14.3 Final Verification Summary (2026-12-04)
+- **Backend:** `tsc --noEmit` (`0`), `eslint .` (`0`), `npm run build` (`0`), `prisma validate` (`0`), `prisma migrate status` (5 migrations up to date), `npx jest --runInBand` (**30/30 suites, 93/93 tests passed**).
+- **Shared + Frontend:** `npm run typecheck` (`0`), `npm run lint` (`0` errors, `0` warnings), `npm run build` (`0`), `npm test` (**17/17 files, 75/75 unit tests passed**).
+- **Frontend Real-Backend Integration (`npm run test:integration`):** **2/2 files, 11/11 tests passed** (including all 16 `/api/reports/*` endpoints on Scenario A).
+- **Browser E2E (`node frontend/e2e/scenarioA.e2e.mjs`):** **32/32 steps, 73/73 figures, 0 console errors, 0 failed requests, 0 external requests — PASS**.
+- **SQLite DB Integrity:** `PRAGMA integrity_check = ok`, `PRAGMA foreign_key_check = []`.
+
+**PRE-ELECTRON ACCEPTANCE PASSED — APPROVED FOR PROMPT 11**

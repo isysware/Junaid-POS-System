@@ -12,6 +12,7 @@ import {
 import { fromDbPaisa, sumBigIntPaisa } from '../../common/precision/money';
 import {
   runConsistentRead,
+  runExclusiveDbOp,
   setMaintenanceMode,
 } from '../../common/transactions/transactionManager';
 import { connectWithRetry, disconnectPrisma, ensureSystemInitialized, prisma } from '../../lib/prisma';
@@ -261,458 +262,462 @@ export async function createBackupSnapshot(options: {
   const tempPath = path.join(backupDir, `.${fileName}.tmp`);
 
   try {
-    // Snapshot under consistent read lock so VACUUM INTO never observes partial transactions
-    await runConsistentRead(async () => {
-      await prisma.$executeRawUnsafe(`VACUUM INTO '${escapeSqlLiteral(tempPath)}'`);
-    });
+      // Snapshot under exclusive lock so VACUUM INTO never contends with concurrent SQLite reads on Windows
+      await runExclusiveDbOp(async () => {
+        await prisma.$executeRawUnsafe(`VACUUM INTO '${escapeSqlLiteral(tempPath)}'`);
+      });
 
-    const inspection = await inspectAndValidateSqliteBackupFile(tempPath);
-    fs.renameSync(tempPath, finalPath);
+      const inspection = await inspectAndValidateSqliteBackupFile(tempPath);
+      fs.renameSync(tempPath, finalPath);
 
-    const record = await prisma.backupHistory.create({
-      data: {
-        backupType: options.backupType,
-        businessDate,
-        fileName,
-        filePath: finalPath,
-        byteSize: BigInt(inspection.byteSize),
-        checksumSha256: inspection.checksumSha256,
-        schemaVersion: inspection.schemaVersion,
-        status: 'SUCCESS',
-        createdByUserId: options.actor.userId,
-      },
-    });
-
-    await prisma.systemMetadata.upsert({
-      where: { key: 'last_backup_at' },
-      update: { value: record.createdAt.toISOString() },
-      create: { key: 'last_backup_at', value: record.createdAt.toISOString() },
-    });
-
-    await recordAudit(prisma, {
-      actorUserId: options.actor.userId,
-      actorUsername: options.actor.username,
-      actorDisplayName: options.actor.displayName,
-      action: 'BACKUP_CREATED',
-      entityType: 'BackupHistory',
-      entityId: record.id,
-      outcome: 'SUCCESS',
-      after: {
-        backupType: options.backupType,
-        fileName,
-        byteSize: inspection.byteSize,
-        checksumSha256: inspection.checksumSha256,
-      },
-      ipAddress: options.ipAddress ?? null,
-      requestId: options.requestId ?? null,
-    });
-
-    return toBackupMetaDto(record);
-  } catch (err) {
-    if (fs.existsSync(tempPath)) {
-      fs.rmSync(tempPath, { force: true });
-    }
-    const errMsg = err instanceof Error ? err.message : 'Backup creation failed';
-    const failedRow = await prisma.backupHistory
-      .create({
+      const record = await prisma.backupHistory.create({
         data: {
           backupType: options.backupType,
           businessDate,
           fileName,
-          filePath: null,
-          byteSize: BigInt(0),
-          checksumSha256: '',
-          schemaVersion: ws.schemaVersion,
-          status: 'FAILED',
-          errorMessage: errMsg,
+          filePath: finalPath,
+          byteSize: BigInt(inspection.byteSize),
+          checksumSha256: inspection.checksumSha256,
+          schemaVersion: inspection.schemaVersion,
+          status: 'SUCCESS',
           createdByUserId: options.actor.userId,
         },
-      })
-      .catch(() => null);
+      });
 
-    await recordAudit(prisma, {
-      actorUserId: options.actor.userId,
-      actorUsername: options.actor.username,
-      actorDisplayName: options.actor.displayName,
-      action: 'BACKUP_FAILED',
-      entityType: 'BackupHistory',
-      entityId: failedRow?.id ?? null,
-      outcome: 'FAILURE',
-      metadata: { errorMessage: errMsg, backupType: options.backupType },
-      ipAddress: options.ipAddress ?? null,
-      requestId: options.requestId ?? null,
-    }).catch(() => undefined);
+      await prisma.systemMetadata.upsert({
+        where: { key: 'last_backup_at' },
+        update: { value: record.createdAt.toISOString() },
+        create: { key: 'last_backup_at', value: record.createdAt.toISOString() },
+      });
 
-    throw err;
+      await recordAudit(prisma, {
+        actorUserId: options.actor.userId,
+        actorUsername: options.actor.username,
+        actorDisplayName: options.actor.displayName,
+        action: 'BACKUP_CREATED',
+        entityType: 'BackupHistory',
+        entityId: record.id,
+        outcome: 'SUCCESS',
+        after: {
+          backupType: options.backupType,
+          fileName,
+          byteSize: inspection.byteSize,
+          checksumSha256: inspection.checksumSha256,
+        },
+        ipAddress: options.ipAddress ?? null,
+        requestId: options.requestId ?? null,
+      });
+
+      return toBackupMetaDto(record);
+    } catch (err) {
+      if (fs.existsSync(tempPath)) {
+        fs.rmSync(tempPath, { force: true });
+      }
+      const errMsg = err instanceof Error ? err.message : 'Backup creation failed';
+      const failedRow = await prisma.backupHistory
+        .create({
+          data: {
+            backupType: options.backupType,
+            businessDate,
+            fileName,
+            filePath: null,
+            byteSize: BigInt(0),
+            checksumSha256: '',
+            schemaVersion: ws.schemaVersion,
+            status: 'FAILED',
+            errorMessage: errMsg,
+            createdByUserId: options.actor.userId,
+          },
+        })
+        .catch(() => null);
+
+      await recordAudit(prisma, {
+        actorUserId: options.actor.userId,
+        actorUsername: options.actor.username,
+        actorDisplayName: options.actor.displayName,
+        action: 'BACKUP_FAILED',
+        entityType: 'BackupHistory',
+        entityId: failedRow?.id ?? null,
+        outcome: 'FAILURE',
+        metadata: { errorMessage: errMsg, backupType: options.backupType },
+        ipAddress: options.ipAddress ?? null,
+        requestId: options.requestId ?? null,
+      }).catch(() => undefined);
+
+      throw err;
+    }
   }
-}
 
 export async function listBackupHistory(): Promise<
-  Array<DemoBackupMeta & { status: string; errorMessage?: string; restoredAt?: string }>
-> {
-  await ensureSystemInitialized(prisma);
-  const rows = await prisma.backupHistory.findMany({
-    orderBy: [{ createdAt: 'desc' }],
-  });
-  return rows.map(toBackupMetaDto);
-}
+    Array<DemoBackupMeta & { status: string; errorMessage?: string; restoredAt?: string }>
+  > {
+    await ensureSystemInitialized(prisma);
+      return runConsistentRead(async () => {
+        const rows = await prisma.backupHistory.findMany({
+          orderBy: [{ createdAt: 'desc' }],
+        });
+        return rows.map(toBackupMetaDto);
+      });
+    }
 
 export async function getBackupDownloadFile(backupId: string): Promise<{
-  fileName: string;
-  absPath: string;
-  checksumSha256: string;
-  byteSize: number;
-}> {
-  const row = await prisma.backupHistory.findUnique({ where: { id: backupId } });
-  if (!row) {
-    throw notFoundError('backup.notFound');
-  }
-  if (row.status !== 'SUCCESS') {
-    throw conflictError('backup.failedBackupCannotBeDownloaded');
-  }
-  const absPath = safeResolveBackupFilePath(row.fileName);
-  if (!fs.existsSync(absPath)) {
-    throw notFoundError('backup.fileMissingOnDisk');
-  }
-  const actualChecksum = sha256File(absPath);
-  if (actualChecksum !== row.checksumSha256) {
-    throw conflictError('backup.checksumMismatch');
-  }
-  return {
-    fileName: row.fileName,
-    absPath,
-    checksumSha256: actualChecksum,
-    byteSize: Number(row.byteSize),
-  };
-}
-
-export async function getBackupPreferences(): Promise<{
-  autoBackupEnabled: boolean;
-  lastSavedAt: string;
-  databasePath: string;
-  backupDirectory: string;
-}> {
-  await ensureSystemInitialized(prisma);
-  const [pref, lastRow] = await Promise.all([
-    prisma.systemMetadata.findUnique({ where: { key: 'auto_backup_enabled' } }),
-    prisma.backupHistory.findFirst({
-      where: { status: 'SUCCESS' },
-      orderBy: [{ createdAt: 'desc' }],
-    }),
-  ]);
-  return {
-    autoBackupEnabled: pref ? pref.value === 'true' : true,
-    lastSavedAt: lastRow ? lastRow.createdAt.toISOString() : '',
-    // Shown on the owner-only Data Backup page so the owner knows where the data physically lives.
-    databasePath: getActiveSqliteDbPath(),
-    backupDirectory: resolveBackupDir(),
-  };
-}
-
-export async function setAutoBackupEnabled(
-  enabled: boolean,
-  actor: AuthenticatedActor,
-  ctx: { ipAddress?: string | null; requestId?: string | null },
-): Promise<{ autoBackupEnabled: boolean }> {
-  await ensureSystemInitialized(prisma);
-  await prisma.systemMetadata.upsert({
-    where: { key: 'auto_backup_enabled' },
-    update: { value: enabled ? 'true' : 'false' },
-    create: { key: 'auto_backup_enabled', value: enabled ? 'true' : 'false' },
-  });
-  await recordAudit(prisma, {
-    actorUserId: actor.userId,
-    actorUsername: actor.username,
-    actorDisplayName: actor.displayName,
-    action: 'BACKUP_PREFERENCE_UPDATED',
-    entityType: 'SystemMetadata',
-    entityId: 'auto_backup_enabled',
-    outcome: 'SUCCESS',
-    after: { autoBackupEnabled: enabled },
-    ipAddress: ctx.ipAddress ?? null,
-    requestId: ctx.requestId ?? null,
-  });
-  return { autoBackupEnabled: enabled };
-}
-
-export interface RestoreCandidateInput {
-  backupId?: string;
-  base64Db?: string;
-  expectedChecksum?: string;
-  confirmation?: string;
-  simulateFailureStage?: 'activation' | 'post_validation';
-}
-
-async function resolveCandidateToTempOrFile(input: RestoreCandidateInput): Promise<{
-  candidatePath: string;
-  cleanupTemp: boolean;
-  expectedChecksum?: string;
-}> {
-  if (input.backupId) {
-    const dl = await getBackupDownloadFile(input.backupId);
-    return {
-      candidatePath: dl.absPath,
-      cleanupTemp: false,
-      expectedChecksum: input.expectedChecksum ?? dl.checksumSha256,
-    };
-  }
-  if (input.base64Db) {
-    const backupDir = resolveBackupDir();
-    fs.mkdirSync(backupDir, { recursive: true });
-    const tempCandidate = path.join(backupDir, `.restore-candidate-${crypto.randomBytes(6).toString('hex')}.db.tmp`);
-    const buf = Buffer.from(input.base64Db, 'base64');
-    fs.writeFileSync(tempCandidate, buf);
-    return {
-      candidatePath: tempCandidate,
-      cleanupTemp: true,
-      expectedChecksum: input.expectedChecksum,
-    };
-  }
-  throw validationError('backup.candidateRequired');
-}
-
-export async function validateRestoreCandidate(
-  input: RestoreCandidateInput,
-  actor: AuthenticatedActor,
-  ctx: { ipAddress?: string | null; requestId?: string | null },
-): Promise<ValidatedBackupInspection> {
-  if (!actor.isProtectedOwner) {
-    throw forbiddenError('backup.protectedOwnerRequired');
-  }
-  const { candidatePath, cleanupTemp, expectedChecksum } = await resolveCandidateToTempOrFile(input);
-  try {
-    const inspection = await inspectAndValidateSqliteBackupFile(candidatePath, expectedChecksum);
-    await recordAudit(prisma, {
-      actorUserId: actor.userId,
-      actorUsername: actor.username,
-      actorDisplayName: actor.displayName,
-      action: 'RESTORE_VALIDATED',
-      entityType: 'BackupHistory',
-      entityId: input.backupId ?? null,
-      outcome: 'SUCCESS',
-      after: {
-        checksumSha256: inspection.checksumSha256,
-        schemaVersion: inspection.schemaVersion,
-        businessDate: inspection.businessDate,
-      },
-      ipAddress: ctx.ipAddress ?? null,
-      requestId: ctx.requestId ?? null,
-    });
-    return inspection;
-  } finally {
-    if (cleanupTemp && fs.existsSync(candidatePath)) {
-      fs.rmSync(candidatePath, { force: true });
-    }
-  }
-}
-
-async function swapDatabaseFileSafely(sourcePath: string, targetLiveDbPath: string): Promise<void> {
-  await disconnectPrisma(prisma);
-  for (const suffix of ['-wal', '-shm']) {
-    const sidecar = `${targetLiveDbPath}${suffix}`;
-    if (fs.existsSync(sidecar)) {
-      fs.rmSync(sidecar, { force: true });
-    }
-  }
-  fs.copyFileSync(sourcePath, targetLiveDbPath);
-  await connectWithRetry(3, 50, prisma);
-}
-
-export async function restoreFromBackup(
-  input: RestoreCandidateInput,
-  actor: AuthenticatedActor,
-  ctx: { ipAddress?: string | null; requestId?: string | null },
-): Promise<{
-  safetyBackup: DemoBackupMeta;
-  restoredSchemaVersion: number;
-  restoredBusinessDate: string;
-  restoredChecksum: string;
-  requiresReauth: boolean;
-}> {
-  if (!actor.isProtectedOwner) {
-    throw forbiddenError('backup.protectedOwnerRequired');
-  }
-  if (input.confirmation !== 'RESTORE') {
-    throw validationError('backup.restoreConfirmationRequired');
-  }
-
-  const { candidatePath, cleanupTemp, expectedChecksum } = await resolveCandidateToTempOrFile(input);
-  const liveDbPath = getActiveSqliteDbPath();
-
-  try {
-    // 1. Validate candidate backup before touching live DB
-    const inspection = await inspectAndValidateSqliteBackupFile(candidatePath, expectedChecksum);
-
-    // 2. Create and verify pre-restore safety backup
-    const safetyBackup = await createBackupSnapshot({
-      backupType: 'Before Restore',
-      actor,
-      ipAddress: ctx.ipAddress,
-      requestId: ctx.requestId,
-    });
-    const safetyBackupPath = safeResolveBackupFilePath(safetyBackup.fileName);
-
-    // 3. Enter maintenance mode & stage validated candidate
-    setMaintenanceMode(true);
-    try {
-      if (input.simulateFailureStage === 'activation') {
-        throw new Error('Simulated activation failure');
+      fileName: string;
+      absPath: string;
+      checksumSha256: string;
+      byteSize: number;
+    }> {
+      const row = await prisma.backupHistory.findUnique({ where: { id: backupId } });
+      if (!row) {
+        throw notFoundError('backup.notFound');
       }
-
-      // The backup history is stored inside the database being replaced. Remember it so that backups
-      // taken after the restored one (above all the safety backup just created) stay listed and
-      // restorable afterwards.
-      const historyBeforeRestore = await prisma.backupHistory.findMany();
-
-      await swapDatabaseFileSafely(candidatePath, liveDbPath);
-
-      if (input.simulateFailureStage === 'post_validation') {
-        throw new Error('Simulated post-restore validation failure');
+      if (row.status !== 'SUCCESS') {
+        throw conflictError('backup.failedBackupCannotBeDownloaded');
       }
-
-      // 4. Verify restored DB integrity & Trial Balance
-      const integrity = await prisma.$queryRawUnsafe<Array<{ integrity_check: string }>>(
-        'PRAGMA integrity_check;',
-      );
-      if (integrity[0]?.integrity_check !== 'ok') {
-        throw new Error('Post-restore PRAGMA integrity_check failed');
+      const absPath = safeResolveBackupFilePath(row.fileName);
+      if (!fs.existsSync(absPath)) {
+        throw notFoundError('backup.fileMissingOnDisk');
       }
-      const fk = await prisma.$queryRawUnsafe<Array<unknown>>('PRAGMA foreign_key_check;');
-      if (fk.length > 0) {
-        throw new Error('Post-restore PRAGMA foreign_key_check failed');
+      const actualChecksum = sha256File(absPath);
+      if (actualChecksum !== row.checksumSha256) {
+        throw conflictError('backup.checksumMismatch');
       }
-
-      const journalLines = await prisma.journalLine.findMany({
-        where: { entry: { status: { in: ['POSTED', 'REVERSED'] } } },
-        select: { debitPaisa: true, creditPaisa: true },
-      });
-      const totalDr = fromDbPaisa(sumBigIntPaisa(journalLines.map((l) => l.debitPaisa)), 'restore.dr');
-      const totalCr = fromDbPaisa(sumBigIntPaisa(journalLines.map((l) => l.creditPaisa)), 'restore.cr');
-      if (totalDr !== totalCr) {
-        throw new Error(`Post-restore trial balance mismatch: Dr=${totalDr}, Cr=${totalCr}`);
-      }
-
-      // 5. Security: Revoke all sessions & bump tokenVersion in restored DB so stale tokens cannot replay
-      await prisma.authSession.updateMany({
-        where: { revokedAt: null },
-        data: { revokedAt: new Date(), revokeReason: 'RESTORE_REAUTH_REQUIRED' },
-      });
-      await prisma.user.updateMany({
-        data: { tokenVersion: { increment: 1 } },
-      });
-
-      // 5b. Carry forward backup-history rows the restored database does not know about.
-      const [knownHistory, knownUsers] = await Promise.all([
-        prisma.backupHistory.findMany({ select: { id: true } }),
-        prisma.user.findMany({ select: { id: true } }),
-      ]);
-      const knownHistoryIds = new Set(knownHistory.map((row) => row.id));
-      const knownUserIds = new Set(knownUsers.map((row) => row.id));
-      for (const row of historyBeforeRestore) {
-        if (knownHistoryIds.has(row.id)) continue;
-        await prisma.backupHistory.create({
-          data: {
-            ...row,
-            createdByUserId:
-              row.createdByUserId && knownUserIds.has(row.createdByUserId)
-                ? row.createdByUserId
-                : null,
-          },
-        });
-      }
-
-      // 6. Record auditable post-restore evidence in restored DB (only if actor exists in restored DB, else null actorUserId)
-      const restoredActor = await prisma.user.findUnique({ where: { id: actor.userId } });
-      await recordAudit(prisma, {
-        actorUserId: restoredActor ? restoredActor.id : null,
-        actorUsername: actor.username,
-        actorDisplayName: actor.displayName,
-        action: 'RESTORE_COMPLETED',
-        entityType: 'WorkspaceConfig',
-        entityId: 'ws_default',
-        outcome: 'SUCCESS',
-        metadata: {
-          safetyBackupId: safetyBackup.id,
-          safetyBackupFileName: safetyBackup.fileName,
-          restoredChecksum: inspection.checksumSha256,
-          restoredSchemaVersion: inspection.schemaVersion,
-          restoredBusinessDate: inspection.businessDate,
-        },
-        ipAddress: ctx.ipAddress ?? null,
-        requestId: ctx.requestId ?? null,
-      });
-
       return {
-        safetyBackup,
-        restoredSchemaVersion: inspection.schemaVersion,
-        restoredBusinessDate: inspection.businessDate,
-        restoredChecksum: inspection.checksumSha256,
-        requiresReauth: true,
+        fileName: row.fileName,
+        absPath,
+        checksumSha256: actualChecksum,
+        byteSize: Number(row.byteSize),
       };
-    } catch (activationErr) {
-      // Deterministic recovery: restore pre-restore safety backup
-      await swapDatabaseFileSafely(safetyBackupPath, liveDbPath).catch(() => undefined);
+    }
+
+    export async function getBackupPreferences(): Promise<{
+      autoBackupEnabled: boolean;
+      lastSavedAt: string;
+      databasePath: string;
+      backupDirectory: string;
+    }> {
+      await ensureSystemInitialized(prisma);
+      const [pref, lastRow] = await runConsistentRead(() =>
+        Promise.all([
+          prisma.systemMetadata.findUnique({ where: { key: 'auto_backup_enabled' } }),
+          prisma.backupHistory.findFirst({
+            where: { status: 'SUCCESS' },
+            orderBy: [{ createdAt: 'desc' }],
+          }),
+        ]),
+      );
+      return {
+        autoBackupEnabled: pref ? pref.value === 'true' : true,
+        lastSavedAt: lastRow ? lastRow.createdAt.toISOString() : '',
+        // Shown on the owner-only Data Backup page so the owner knows where the data physically lives.
+        databasePath: getActiveSqliteDbPath(),
+        backupDirectory: resolveBackupDir(),
+      };
+    }
+
+    export async function setAutoBackupEnabled(
+      enabled: boolean,
+      actor: AuthenticatedActor,
+      ctx: { ipAddress?: string | null; requestId?: string | null },
+    ): Promise<{ autoBackupEnabled: boolean }> {
+      await ensureSystemInitialized(prisma);
+      await prisma.systemMetadata.upsert({
+        where: { key: 'auto_backup_enabled' },
+        update: { value: enabled ? 'true' : 'false' },
+        create: { key: 'auto_backup_enabled', value: enabled ? 'true' : 'false' },
+      });
       await recordAudit(prisma, {
         actorUserId: actor.userId,
         actorUsername: actor.username,
         actorDisplayName: actor.displayName,
-        action: 'RESTORE_FAILED_RECOVERED',
-        entityType: 'WorkspaceConfig',
-        entityId: 'ws_default',
-        outcome: 'FAILURE',
-        metadata: {
-          error: activationErr instanceof Error ? activationErr.message : 'Restore failed',
-          recoveredFromBackupId: safetyBackup.id,
-        },
+        action: 'BACKUP_PREFERENCE_UPDATED',
+        entityType: 'SystemMetadata',
+        entityId: 'auto_backup_enabled',
+        outcome: 'SUCCESS',
+        after: { autoBackupEnabled: enabled },
         ipAddress: ctx.ipAddress ?? null,
         requestId: ctx.requestId ?? null,
-      }).catch(() => undefined);
-      throw conflictError('backup.restoreFailedRecoveredToSafetyBackup');
-    } finally {
-      setMaintenanceMode(false);
+      });
+      return { autoBackupEnabled: enabled };
     }
-  } finally {
-    if (cleanupTemp && fs.existsSync(candidatePath)) {
-      fs.rmSync(candidatePath, { force: true });
-    }
-  }
-}
 
-/**
- * Automatic backups are taken at most once per open business date and only while the
- * owner-controlled auto-backup preference is enabled. Repeated triggers (login, reload)
- * return the existing snapshot instead of writing another database copy to disk.
- */
-export async function ensureDailyAutomaticBackup(options: {
-  actor: AuthenticatedActor;
-  ipAddress?: string | null;
-  requestId?: string | null;
-}): Promise<{
-  created: boolean;
-  skippedReason?: 'disabled' | 'already_saved_for_business_date';
-  meta: (DemoBackupMeta & { status: string }) | null;
-}> {
-  const prefs = await getBackupPreferences();
-  if (!prefs.autoBackupEnabled) {
-    return { created: false, skippedReason: 'disabled', meta: null };
-  }
-  const ws = await prisma.workspaceConfig.findUniqueOrThrow({ where: { id: 'ws_default' } });
-  const existing = await prisma.backupHistory.findFirst({
-    where: { backupType: 'Automatic', status: 'SUCCESS', businessDate: ws.businessDate },
-    orderBy: [{ createdAt: 'desc' }],
-  });
-  if (existing) {
-    return {
-      created: false,
-      skippedReason: 'already_saved_for_business_date',
-      meta: toBackupMetaDto(existing),
-    };
-  }
-  const meta = await createBackupSnapshot({
-    backupType: 'Automatic',
-    actor: options.actor,
-    ipAddress: options.ipAddress ?? null,
-    requestId: options.requestId ?? null,
-  });
-  return { created: true, meta };
-}
+    export interface RestoreCandidateInput {
+      backupId?: string;
+      base64Db?: string;
+      expectedChecksum?: string;
+      confirmation?: string;
+      simulateFailureStage?: 'activation' | 'post_validation';
+    }
+
+    async function resolveCandidateToTempOrFile(input: RestoreCandidateInput): Promise<{
+      candidatePath: string;
+      cleanupTemp: boolean;
+      expectedChecksum?: string;
+    }> {
+      if (input.backupId) {
+        const dl = await getBackupDownloadFile(input.backupId);
+        return {
+          candidatePath: dl.absPath,
+          cleanupTemp: false,
+          expectedChecksum: input.expectedChecksum ?? dl.checksumSha256,
+        };
+      }
+      if (input.base64Db) {
+        const backupDir = resolveBackupDir();
+        fs.mkdirSync(backupDir, { recursive: true });
+        const tempCandidate = path.join(backupDir, `.restore-candidate-${crypto.randomBytes(6).toString('hex')}.db.tmp`);
+        const buf = Buffer.from(input.base64Db, 'base64');
+        fs.writeFileSync(tempCandidate, buf);
+        return {
+          candidatePath: tempCandidate,
+          cleanupTemp: true,
+          expectedChecksum: input.expectedChecksum,
+        };
+      }
+      throw validationError('backup.candidateRequired');
+    }
+
+    export async function validateRestoreCandidate(
+      input: RestoreCandidateInput,
+      actor: AuthenticatedActor,
+      ctx: { ipAddress?: string | null; requestId?: string | null },
+    ): Promise<ValidatedBackupInspection> {
+      if (!actor.isProtectedOwner) {
+        throw forbiddenError('backup.protectedOwnerRequired');
+      }
+      const { candidatePath, cleanupTemp, expectedChecksum } = await resolveCandidateToTempOrFile(input);
+      try {
+        const inspection = await inspectAndValidateSqliteBackupFile(candidatePath, expectedChecksum);
+        await recordAudit(prisma, {
+          actorUserId: actor.userId,
+          actorUsername: actor.username,
+          actorDisplayName: actor.displayName,
+          action: 'RESTORE_VALIDATED',
+          entityType: 'BackupHistory',
+          entityId: input.backupId ?? null,
+          outcome: 'SUCCESS',
+          after: {
+            checksumSha256: inspection.checksumSha256,
+            schemaVersion: inspection.schemaVersion,
+            businessDate: inspection.businessDate,
+          },
+          ipAddress: ctx.ipAddress ?? null,
+          requestId: ctx.requestId ?? null,
+        });
+        return inspection;
+      } finally {
+        if (cleanupTemp && fs.existsSync(candidatePath)) {
+          fs.rmSync(candidatePath, { force: true });
+        }
+      }
+    }
+
+    async function swapDatabaseFileSafely(sourcePath: string, targetLiveDbPath: string): Promise<void> {
+      await disconnectPrisma(prisma);
+      for (const suffix of ['-wal', '-shm']) {
+        const sidecar = `${targetLiveDbPath}${suffix}`;
+        if (fs.existsSync(sidecar)) {
+          fs.rmSync(sidecar, { force: true });
+        }
+      }
+      fs.copyFileSync(sourcePath, targetLiveDbPath);
+      await connectWithRetry(3, 50, prisma);
+    }
+
+    export async function restoreFromBackup(
+      input: RestoreCandidateInput,
+      actor: AuthenticatedActor,
+      ctx: { ipAddress?: string | null; requestId?: string | null },
+    ): Promise<{
+      safetyBackup: DemoBackupMeta;
+      restoredSchemaVersion: number;
+      restoredBusinessDate: string;
+      restoredChecksum: string;
+      requiresReauth: boolean;
+    }> {
+      if (!actor.isProtectedOwner) {
+        throw forbiddenError('backup.protectedOwnerRequired');
+      }
+      if (input.confirmation !== 'RESTORE') {
+        throw validationError('backup.restoreConfirmationRequired');
+      }
+
+      const { candidatePath, cleanupTemp, expectedChecksum } = await resolveCandidateToTempOrFile(input);
+      const liveDbPath = getActiveSqliteDbPath();
+
+      try {
+        // 1. Validate candidate backup before touching live DB
+        const inspection = await inspectAndValidateSqliteBackupFile(candidatePath, expectedChecksum);
+
+        // 2. Create and verify pre-restore safety backup
+        const safetyBackup = await createBackupSnapshot({
+          backupType: 'Before Restore',
+          actor,
+          ipAddress: ctx.ipAddress,
+          requestId: ctx.requestId,
+        });
+        const safetyBackupPath = safeResolveBackupFilePath(safetyBackup.fileName);
+
+        // 3. Enter maintenance mode & stage validated candidate
+        setMaintenanceMode(true);
+        try {
+          if (input.simulateFailureStage === 'activation') {
+            throw new Error('Simulated activation failure');
+          }
+
+          // The backup history is stored inside the database being replaced. Remember it so that backups
+          // taken after the restored one (above all the safety backup just created) stay listed and
+          // restorable afterwards.
+          const historyBeforeRestore = await prisma.backupHistory.findMany();
+
+          await swapDatabaseFileSafely(candidatePath, liveDbPath);
+
+          if (input.simulateFailureStage === 'post_validation') {
+            throw new Error('Simulated post-restore validation failure');
+          }
+
+          // 4. Verify restored DB integrity & Trial Balance
+          const integrity = await prisma.$queryRawUnsafe<Array<{ integrity_check: string }>>(
+            'PRAGMA integrity_check;',
+          );
+          if (integrity[0]?.integrity_check !== 'ok') {
+            throw new Error('Post-restore PRAGMA integrity_check failed');
+          }
+          const fk = await prisma.$queryRawUnsafe<Array<unknown>>('PRAGMA foreign_key_check;');
+          if (fk.length > 0) {
+            throw new Error('Post-restore PRAGMA foreign_key_check failed');
+          }
+
+          const journalLines = await prisma.journalLine.findMany({
+            where: { entry: { status: { in: ['POSTED', 'REVERSED'] } } },
+            select: { debitPaisa: true, creditPaisa: true },
+          });
+          const totalDr = fromDbPaisa(sumBigIntPaisa(journalLines.map((l) => l.debitPaisa)), 'restore.dr');
+          const totalCr = fromDbPaisa(sumBigIntPaisa(journalLines.map((l) => l.creditPaisa)), 'restore.cr');
+          if (totalDr !== totalCr) {
+            throw new Error(`Post-restore trial balance mismatch: Dr=${totalDr}, Cr=${totalCr}`);
+          }
+
+          // 5. Security: Revoke all sessions & bump tokenVersion in restored DB so stale tokens cannot replay
+          await prisma.authSession.updateMany({
+            where: { revokedAt: null },
+            data: { revokedAt: new Date(), revokeReason: 'RESTORE_REAUTH_REQUIRED' },
+          });
+          await prisma.user.updateMany({
+            data: { tokenVersion: { increment: 1 } },
+          });
+
+          // 5b. Carry forward backup-history rows the restored database does not know about.
+          const [knownHistory, knownUsers] = await Promise.all([
+            prisma.backupHistory.findMany({ select: { id: true } }),
+            prisma.user.findMany({ select: { id: true } }),
+          ]);
+          const knownHistoryIds = new Set(knownHistory.map((row) => row.id));
+          const knownUserIds = new Set(knownUsers.map((row) => row.id));
+          for (const row of historyBeforeRestore) {
+            if (knownHistoryIds.has(row.id)) continue;
+            await prisma.backupHistory.create({
+              data: {
+                ...row,
+                createdByUserId:
+                  row.createdByUserId && knownUserIds.has(row.createdByUserId)
+                    ? row.createdByUserId
+                    : null,
+              },
+            });
+          }
+
+          // 6. Record auditable post-restore evidence in restored DB (only if actor exists in restored DB, else null actorUserId)
+          const restoredActor = await prisma.user.findUnique({ where: { id: actor.userId } });
+          await recordAudit(prisma, {
+            actorUserId: restoredActor ? restoredActor.id : null,
+            actorUsername: actor.username,
+            actorDisplayName: actor.displayName,
+            action: 'RESTORE_COMPLETED',
+            entityType: 'WorkspaceConfig',
+            entityId: 'ws_default',
+            outcome: 'SUCCESS',
+            metadata: {
+              safetyBackupId: safetyBackup.id,
+              safetyBackupFileName: safetyBackup.fileName,
+              restoredChecksum: inspection.checksumSha256,
+              restoredSchemaVersion: inspection.schemaVersion,
+              restoredBusinessDate: inspection.businessDate,
+            },
+            ipAddress: ctx.ipAddress ?? null,
+            requestId: ctx.requestId ?? null,
+          });
+
+          return {
+            safetyBackup,
+            restoredSchemaVersion: inspection.schemaVersion,
+            restoredBusinessDate: inspection.businessDate,
+            restoredChecksum: inspection.checksumSha256,
+            requiresReauth: true,
+          };
+        } catch (activationErr) {
+          // Deterministic recovery: restore pre-restore safety backup
+          await swapDatabaseFileSafely(safetyBackupPath, liveDbPath).catch(() => undefined);
+          await recordAudit(prisma, {
+            actorUserId: actor.userId,
+            actorUsername: actor.username,
+            actorDisplayName: actor.displayName,
+            action: 'RESTORE_FAILED_RECOVERED',
+            entityType: 'WorkspaceConfig',
+            entityId: 'ws_default',
+            outcome: 'FAILURE',
+            metadata: {
+              error: activationErr instanceof Error ? activationErr.message : 'Restore failed',
+              recoveredFromBackupId: safetyBackup.id,
+            },
+            ipAddress: ctx.ipAddress ?? null,
+            requestId: ctx.requestId ?? null,
+          }).catch(() => undefined);
+          throw conflictError('backup.restoreFailedRecoveredToSafetyBackup');
+        } finally {
+          setMaintenanceMode(false);
+        }
+      } finally {
+        if (cleanupTemp && fs.existsSync(candidatePath)) {
+          fs.rmSync(candidatePath, { force: true });
+        }
+      }
+    }
+
+    /**
+     * Automatic backups are taken at most once per open business date and only while the
+     * owner-controlled auto-backup preference is enabled. Repeated triggers (login, reload)
+     * return the existing snapshot instead of writing another database copy to disk.
+     */
+    export async function ensureDailyAutomaticBackup(options: {
+      actor: AuthenticatedActor;
+      ipAddress?: string | null;
+      requestId?: string | null;
+    }): Promise<{
+      created: boolean;
+      skippedReason?: 'disabled' | 'already_saved_for_business_date';
+      meta: (DemoBackupMeta & { status: string }) | null;
+    }> {
+      const prefs = await getBackupPreferences();
+      if (!prefs.autoBackupEnabled) {
+        return { created: false, skippedReason: 'disabled', meta: null };
+      }
+      const ws = await prisma.workspaceConfig.findUniqueOrThrow({ where: { id: 'ws_default' } });
+      const existing = await prisma.backupHistory.findFirst({
+        where: { backupType: 'Automatic', status: 'SUCCESS', businessDate: ws.businessDate },
+        orderBy: [{ createdAt: 'desc' }],
+      });
+      if (existing) {
+        return {
+          created: false,
+          skippedReason: 'already_saved_for_business_date',
+          meta: toBackupMetaDto(existing),
+        };
+      }
+      const meta = await createBackupSnapshot({
+        backupType: 'Automatic',
+        actor: options.actor,
+        ipAddress: options.ipAddress ?? null,
+        requestId: options.requestId ?? null,
+      });
+      return { created: true, meta };
+    }

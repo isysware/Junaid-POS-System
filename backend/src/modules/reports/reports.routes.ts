@@ -42,6 +42,7 @@ const accountLedgerQuerySchema = dateRangeQuerySchema.extend({
 
 const dailyQuerySchema = dateRangeQuerySchema.extend({
   entryType: z.string().trim().optional(),
+  search: z.string().trim().optional(),
   page: z.coerce.number().int().positive().optional(),
   pageSize: z.coerce.number().int().positive().optional(),
 });
@@ -74,12 +75,14 @@ const productLedgerQuerySchema = dateRangeQuerySchema.extend({
 const salesSummaryQuerySchema = dateRangeQuerySchema.extend({
   saleType: z.enum(['Retail', 'Wholesale']).optional(),
   contactId: z.string().trim().optional(),
+  search: z.string().trim().optional(),
   page: z.coerce.number().int().positive().optional(),
   pageSize: z.coerce.number().int().positive().optional(),
 });
 
 const purchaseSummaryQuerySchema = dateRangeQuerySchema.extend({
   contactId: z.string().trim().optional(),
+  search: z.string().trim().optional(),
   page: z.coerce.number().int().positive().optional(),
   pageSize: z.coerce.number().int().positive().optional(),
 });
@@ -201,6 +204,7 @@ reportsRouter.get(
           fromDate?: string;
           toDate?: string;
           entryType?: string;
+          search?: string;
           page?: number;
           pageSize?: number;
         },

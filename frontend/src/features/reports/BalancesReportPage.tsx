@@ -1,10 +1,8 @@
-﻿import * as React from 'react';
+import * as React from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  computeContactPositionAtDate,
   formatPaisa,
-  type Contact,
-  type JournalEntry,
+  type ContactBalancesReport,
 } from '@shared/index';
 import { erpService } from '@/services/erpService';
 import {
@@ -31,8 +29,7 @@ export function BalancesReportPage({ kind }: BalancesReportPageProps) {
   const settings = useAppStore((s) => s.settings);
   const businessDate = settings?.businessDate ?? new Date().toISOString().slice(0, 10);
 
-  const [contacts, setContacts] = React.useState<Contact[]>([]);
-  const [journals, setJournals] = React.useState<JournalEntry[]>([]);
+  const [report, setReport] = React.useState<ContactBalancesReport | null>(null);
   const [loading, setLoading] = React.useState(true);
 
   const [asOfDate, setAsOfDate] = React.useState(businessDate);
@@ -45,14 +42,19 @@ export function BalancesReportPage({ kind }: BalancesReportPageProps) {
     setContactId('');
   }, [kind, businessDate]);
 
+  const roleScope = kind === 'customer' ? 'client' : kind === 'supplier' ? 'supplier' : 'party';
+
   React.useEffect(() => {
     let active = true;
     setLoading(true);
-    Promise.all([erpService.listContacts(), erpService.listJournalEntries()])
-      .then(([cRes, jRes]) => {
-        if (!active) return;
-        if (cRes.ok) setContacts(cRes.data);
-        if (jRes.ok) setJournals(jRes.data);
+    erpService
+      .getContactBalancesReport({
+        roleScope,
+        asOfDate: asOfDate || undefined,
+        search: search.trim() || undefined,
+      })
+      .then((res) => {
+        if (active && res.ok) setReport(res.data);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -60,9 +62,8 @@ export function BalancesReportPage({ kind }: BalancesReportPageProps) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [roleScope, asOfDate, search]);
 
-  const roleScope = kind === 'customer' ? 'client' : kind === 'supplier' ? 'supplier' : 'party';
   const posLabels = React.useMemo(
     () => ({
       receivable: t('reports.receivable'),
@@ -72,30 +73,37 @@ export function BalancesReportPage({ kind }: BalancesReportPageProps) {
     [t],
   );
 
-  const eligibleContacts = React.useMemo(() => {
-    return contacts.filter((c) => {
-      if (kind === 'party') return c.isCustomer && c.isSupplier;
-      if (kind === 'customer') return c.isCustomer;
-      return c.isSupplier;
-    });
-  }, [contacts, kind]);
+  const eligibleContacts = React.useMemo(
+    () =>
+      (report?.rows ?? []).map((r) => ({
+        id: r.contactId,
+        code: r.code,
+        name: r.name,
+        nameUr: r.nameUr ?? '',
+        phone: r.phone,
+        address: r.address ?? '',
+      })),
+    [report],
+  );
 
   const rows = React.useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return eligibleContacts
-      .filter((c) => {
-        if (contactId && c.id !== contactId) return false;
-        if (q) {
-          const text = `${c.code} ${c.name} ${c.nameUr} ${c.phone} ${c.address}`.toLowerCase();
-          if (!text.includes(q)) return false;
-        }
-        return true;
-      })
-      .map((c) => ({
-        contact: c,
-        ...computeContactPositionAtDate(c.id, journals, asOfDate || undefined, roleScope),
+    const base = report?.rows ?? [];
+    return base
+      .filter((r) => !contactId || r.contactId === contactId)
+      .map((r) => ({
+        contact: {
+          id: r.contactId,
+          code: r.code,
+          name: r.name,
+          nameUr: r.nameUr ?? '',
+          phone: r.phone,
+          address: r.address ?? '',
+        },
+        receivablePaisa: r.receivablePaisa,
+        payablePaisa: r.payablePaisa,
+        netPositionPaisa: r.receivablePaisa - r.payablePaisa,
       }));
-  }, [eligibleContacts, contactId, search, journals, asOfDate, roleScope]);
+  }, [report, contactId]);
 
   const totals = React.useMemo(
     () =>

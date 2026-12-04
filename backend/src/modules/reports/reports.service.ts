@@ -331,16 +331,20 @@ export async function getDailyTransactionsReport(params: {
   fromDate?: string;
   toDate?: string;
   entryType?: string;
+  search?: string;
   page?: number;
   pageSize?: number;
 }) {
   return runRead(async (tx) => {
     const { journals } = await loadAccountsAndJournals(tx);
+    const q = params.search?.trim().toLowerCase();
     const filtered = journals.filter(
       (j) =>
         (!params.fromDate || j.date >= params.fromDate) &&
         (!params.toDate || j.date <= params.toDate) &&
-        (!params.entryType || j.type === params.entryType),
+        (!params.entryType || j.type === params.entryType) &&
+        (!q ||
+          `${j.ref} ${j.type} ${j.desc} ${j.actorName}`.toLowerCase().includes(q)),
     );
 
     const totalDebitPaisa = filtered.reduce(
@@ -422,6 +426,16 @@ export async function getContactLedgerReport(params: {
         (!params.toDate || j.date <= params.toDate),
     );
 
+    const returnRefs = periodJournals.map((j) => j.ref);
+    const returnEvents =
+      returnRefs.length > 0
+        ? await tx.returnEvent.findMany({
+            where: { returnRef: { in: returnRefs } },
+            select: { returnRef: true, reason: true },
+          })
+        : [];
+    const reasonByRef = new Map(returnEvents.map((r) => [r.returnRef, r.reason]));
+
     const rows: Array<{
       entryId: string;
       ref: string;
@@ -429,12 +443,14 @@ export async function getContactLedgerReport(params: {
       type: string;
       accountCode: string;
       description: string;
+      returnReason?: string;
       debitPaisa: number;
       creditPaisa: number;
       actorName: string;
     }> = [];
 
     for (const j of periodJournals) {
+      const returnReason = reasonByRef.get(j.ref);
       for (const l of j.lines) {
         if (!targetCodes.has(l.accountCode)) continue;
         rows.push({
@@ -444,6 +460,7 @@ export async function getContactLedgerReport(params: {
           type: j.type,
           accountCode: l.accountCode,
           description: composeLedgerNarration(j.desc, l.note),
+          ...(returnReason ? { returnReason } : {}),
           debitPaisa: l.debitPaisa,
           creditPaisa: l.creditPaisa,
           actorName: j.actorName,
@@ -452,7 +469,14 @@ export async function getContactLedgerReport(params: {
     }
 
     return {
-      contact: { id: contact.id, code: contact.code, name: contact.name },
+      contact: {
+        id: contact.id,
+        code: contact.code,
+        name: contact.name,
+        nameUr: contact.nameUr,
+        address: contact.address,
+        phone: contact.phone,
+      },
       roleScope: params.roleScope,
       opening,
       closing,
@@ -480,14 +504,21 @@ export async function getContactBalancesSummaryReport(params: {
 
     const q = params.search?.trim().toLowerCase();
     const rows = scopedContacts
-      .filter((c) => !q || c.name.toLowerCase().includes(q) || c.code.toLowerCase().includes(q))
+      .filter(
+        (c) =>
+          !q ||
+          `${c.code} ${c.name} ${c.nameUr} ${c.phone} ${c.address}`.toLowerCase().includes(q),
+      )
       .map((c) => {
         const pos = computeContactPositionAtDate(c.id, journals, params.asOfDate, params.roleScope);
         return {
           ...pos.sides,
           code: c.code,
           name: c.name,
+          nameUr: c.nameUr,
           phone: c.phone,
+          address: c.address,
+          active: c.active,
           receivablePaisa: pos.receivablePaisa,
           payablePaisa: pos.payablePaisa,
         };
@@ -613,8 +644,13 @@ export async function getStockReport(params: {
             productId: p.id,
             sku: p.sku,
             name: p.name,
+            nameUr: p.nameUr,
+            barcode: p.barcode,
             category: p.category,
             unit: p.unit,
+            retailPrice: (fromDbPaisa(p.retailPaisa, 'Product.retailPaisa') / 100).toFixed(2),
+            wholesalePrice: (fromDbPaisa(p.wholesalePaisa, 'Product.wholesalePaisa') / 100).toFixed(2),
+            active: p.active,
             onHandQty: hist.qtyText,
             totalValuePaisa: hist.valuePaisa,
             avgCostPaisa: hist.costRatePaisa,
@@ -637,8 +673,13 @@ export async function getStockReport(params: {
           productId: p.id,
           sku: p.sku,
           name: p.name,
+          nameUr: p.nameUr,
+          barcode: p.barcode,
           category: p.category,
           unit: p.unit,
+          retailPrice: (fromDbPaisa(p.retailPaisa, 'Product.retailPaisa') / 100).toFixed(2),
+          wholesalePrice: (fromDbPaisa(p.wholesalePaisa, 'Product.wholesalePaisa') / 100).toFixed(2),
+          active: p.active,
           onHandQty: qtyDec.toString(),
           totalValuePaisa: valPaisa,
           avgCostPaisa,
@@ -716,11 +757,12 @@ export async function getSalesSummaryReport(params: {
   toDate?: string;
   saleType?: 'Retail' | 'Wholesale';
   contactId?: string;
+  search?: string;
   page?: number;
   pageSize?: number;
 }) {
   return runRead(async (tx) => {
-    const docs = await tx.tradeDocument.findMany({
+    const rawDocs = await tx.tradeDocument.findMany({
       where: {
         kind: 'sale',
         isOpening: false,
@@ -737,9 +779,17 @@ export async function getSalesSummaryReport(params: {
             }
           : {}),
       },
-      include: { returns: true },
+      include: { returns: true, contact: { select: { name: true, nameUr: true, code: true } } },
       orderBy: [{ businessDate: 'desc' }, { createdAt: 'desc' }],
     });
+    const q = params.search?.trim().toLowerCase();
+    const docs = q
+      ? rawDocs.filter((d) =>
+          `${d.ref} ${d.printName ?? ''} ${d.actorName} ${d.contact?.name ?? ''} ${d.contact?.nameUr ?? ''} ${d.contact?.code ?? ''}`
+            .toLowerCase()
+            .includes(q),
+        )
+      : rawDocs;
 
     let grossSalesPaisa = 0;
     let discountsPaisa = 0;
@@ -814,11 +864,12 @@ export async function getPurchaseSummaryReport(params: {
   fromDate?: string;
   toDate?: string;
   contactId?: string;
+  search?: string;
   page?: number;
   pageSize?: number;
 }) {
   return runRead(async (tx) => {
-    const docs = await tx.tradeDocument.findMany({
+    const rawDocs = await tx.tradeDocument.findMany({
       where: {
         kind: 'purchase',
         isOpening: false,
@@ -833,9 +884,17 @@ export async function getPurchaseSummaryReport(params: {
             }
           : {}),
       },
-      include: { returns: true },
+      include: { returns: true, contact: { select: { name: true, nameUr: true, code: true } } },
       orderBy: [{ businessDate: 'desc' }, { createdAt: 'desc' }],
     });
+    const q = params.search?.trim().toLowerCase();
+    const docs = q
+      ? rawDocs.filter((d) =>
+          `${d.ref} ${d.supplierRef ?? ''} ${d.supplierPurchaseRef ?? ''} ${d.actorName} ${d.contact?.name ?? ''} ${d.contact?.nameUr ?? ''} ${d.contact?.code ?? ''}`
+            .toLowerCase()
+            .includes(q),
+        )
+      : rawDocs;
 
     let grossPurchasesPaisa = 0;
     let discountsPaisa = 0;

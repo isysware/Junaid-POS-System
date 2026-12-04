@@ -3,12 +3,15 @@ import {
   computeBalanceSheet,
   computeProfitAndLoss,
   computeTrialBalance,
+  DEFAULT_TIMEZONE,
 } from '@shared/index';
+import { getLocalIsoDate } from '@/lib/date';
 import { MockErpService } from '@/mocks/mockErpService';
 import { seedTestSampleWorkspace } from './testFixtures';
 
 describe('Accounting Vouchers, COA & Reports Integration (F5/F6)', () => {
   let service: MockErpService;
+  let businessDate: string;
 
   beforeEach(async () => {
     window.localStorage.clear();
@@ -18,6 +21,8 @@ describe('Accounting Vouchers, COA & Reports Integration (F5/F6)', () => {
     await service.getBootstrapState();
     const loginRes = await service.login({ username: 'owner', password: 'demo123' });
     expect(loginRes.ok).toBe(true);
+    const settingsRes = await service.getSettings();
+    businessDate = settingsRes.ok ? settingsRes.data.businessDate : getLocalIsoDate(DEFAULT_TIMEZONE);
   });
 
   it('enforces JV balance rules (J1), CPV expense (J2), protected control blocking (J3), Bank vouchers & transfers', async () => {
@@ -25,7 +30,7 @@ describe('Accounting Vouchers, COA & Reports Integration (F5/F6)', () => {
     const unbalanced = await service.postVoucher(
       {
         voucherType: 'JV',
-        date: '2026-11-28',
+        date: businessDate,
         narration: 'Unbalanced attempt',
         rows: [
           { accountCode: '1300', note: 'Machinery', debit: '1000', credit: '0' },
@@ -40,7 +45,7 @@ describe('Accounting Vouchers, COA & Reports Integration (F5/F6)', () => {
     const j3Attempt = await service.postVoucher(
       {
         voucherType: 'JV',
-        date: '2026-11-28',
+        date: businessDate,
         narration: 'Bypass attempt',
         rows: [
           { accountCode: '1200', note: 'Direct stock tamper', debit: '500', credit: '0' },
@@ -55,7 +60,7 @@ describe('Accounting Vouchers, COA & Reports Integration (F5/F6)', () => {
     const bankOverdraft = await service.postVoucher(
       {
         voucherType: 'JV',
-        date: '2026-11-28',
+        date: businessDate,
         narration: 'Overdraft attempt',
         rows: [
           { accountCode: '1300', note: 'Showroom racks', debit: '350000', credit: '0' },
@@ -84,7 +89,7 @@ describe('Accounting Vouchers, COA & Reports Integration (F5/F6)', () => {
     const j1Res = await service.postVoucher(
       {
         voucherType: 'JV',
-        date: '2026-11-28',
+        date: businessDate,
         narration: 'Fixture & equipment capitalization',
         rows: [
           { accountCode: '1300', note: 'Showroom racks', debit: '350000', credit: '0' },
@@ -99,7 +104,7 @@ describe('Accounting Vouchers, COA & Reports Integration (F5/F6)', () => {
     const j2Res = await service.postVoucher(
       {
         voucherType: 'CPV',
-        date: '2026-11-28',
+        date: businessDate,
         cashBankAccountCode: '1000',
         narration: 'Electricity bill',
         rows: [{ accountCode: '6-002', note: 'November power', debit: '5000', credit: '0' }],
@@ -117,7 +122,7 @@ describe('Accounting Vouchers, COA & Reports Integration (F5/F6)', () => {
     const bpvCashReject = await service.postVoucher(
       {
         voucherType: 'BPV',
-        date: '2026-11-28',
+        date: businessDate,
         cashBankAccountCode: '1000',
         narration: 'Wrong account on BPV',
         rows: [{ accountCode: '6-001', note: 'Rent', debit: '1000', credit: '0' }],
@@ -130,7 +135,7 @@ describe('Accounting Vouchers, COA & Reports Integration (F5/F6)', () => {
     const brvRes = await service.postVoucher(
       {
         voucherType: 'BRV',
-        date: '2026-11-28',
+        date: businessDate,
         cashBankAccountCode: '1010',
         narration: 'Commission receipt via bank',
         rows: [{ accountCode: '4100', note: 'Dealer rebate', debit: '0', credit: '12000' }],
@@ -141,7 +146,7 @@ describe('Accounting Vouchers, COA & Reports Integration (F5/F6)', () => {
 
     const trfRes = await service.postAccountTransfer(
       {
-        date: '2026-11-28',
+        date: businessDate,
         fromAccountCode: '1000',
         toAccountCode: '1020',
         amount: '3000',
@@ -153,7 +158,7 @@ describe('Accounting Vouchers, COA & Reports Integration (F5/F6)', () => {
 
     const incRes = await service.postOtherIncome(
       {
-        date: '2026-11-28',
+        date: businessDate,
         incomeAccountCode: '4200',
         receiptMode: 'cash_bank',
         cashBankAccountCode: '1000',
@@ -171,8 +176,8 @@ describe('Accounting Vouchers, COA & Reports Integration (F5/F6)', () => {
     ]);
     expect(accRes.ok && jrnRes.ok).toBe(true);
     if (accRes.ok && jrnRes.ok) {
-      const tb = computeTrialBalance(accRes.data, jrnRes.data, '2026-11-28', '2026-11-28');
-      const bs = computeBalanceSheet(accRes.data, jrnRes.data, '2026-11-28', '2026-11-28');
+      const tb = computeTrialBalance(accRes.data, jrnRes.data, businessDate, businessDate);
+      const bs = computeBalanceSheet(accRes.data, jrnRes.data, businessDate, businessDate);
       expect(tb.isBalanced).toBe(true);
       expect(bs.isBalanced).toBe(true);
       expect(bs.balanceDifferencePaisa).toBe(0);
@@ -213,7 +218,7 @@ describe('Accounting Vouchers, COA & Reports Integration (F5/F6)', () => {
     const cpv = await service.postVoucher(
       {
         voucherType: 'CPV',
-        date: '2026-11-28',
+        date: businessDate,
         cashBankAccountCode: '1000',
         narration: 'Courier parcel',
         rows: [{ accountCode: '6-008', note: 'Parcel', debit: '500', credit: '0' }],
@@ -274,7 +279,7 @@ describe('Accounting Vouchers, COA & Reports Integration (F5/F6)', () => {
     const jvAttempt = await service.postVoucher(
       {
         voucherType: 'JV',
-        date: '2026-11-28',
+        date: businessDate,
         narration: 'Cashier forbidden JV',
         rows: [
           { accountCode: '6-001', note: 'Rent', debit: '100', credit: '0' },

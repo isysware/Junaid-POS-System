@@ -26,7 +26,9 @@ export function DailyTransactionsPage() {
   const businessDate = settings?.businessDate ?? new Date().toISOString().slice(0, 10);
 
   const [accounts, setAccounts] = React.useState<AccountWithBalance[]>([]);
-  const [journals, setJournals] = React.useState<JournalEntry[]>([]);
+  const [reportRows, setReportRows] = React.useState<JournalEntry[]>([]);
+  const [totalDebitPaisa, setTotalDebitPaisa] = React.useState(0);
+  const [totalCreditPaisa, setTotalCreditPaisa] = React.useState(0);
   const [contacts, setContacts] = React.useState<Contact[]>([]);
   const [employees, setEmployees] = React.useState<Employee[]>([]);
   const [loading, setLoading] = React.useState(true);
@@ -39,19 +41,47 @@ export function DailyTransactionsPage() {
 
   React.useEffect(() => {
     let active = true;
-    setLoading(true);
-    Promise.all([
-      erpService.listAccounts(),
-      erpService.listJournalEntries(),
-      erpService.listContacts(),
-      erpService.listEmployees(),
-    ])
-      .then(([accRes, jrnRes, conRes, empRes]) => {
+    Promise.all([erpService.listAccounts(), erpService.listContacts(), erpService.listEmployees()]).then(
+      ([accRes, conRes, empRes]) => {
         if (!active) return;
         if (accRes.ok) setAccounts(accRes.data);
-        if (jrnRes.ok) setJournals(jrnRes.data);
         if (conRes.ok) setContacts(conRes.data);
         if (empRes.ok) setEmployees(empRes.data);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const invalidDateRange = Boolean(from && to && from > to);
+
+  React.useEffect(() => {
+    if (invalidDateRange) {
+      setReportRows([]);
+      setTotalDebitPaisa(0);
+      setTotalCreditPaisa(0);
+      setLoading(false);
+      return;
+    }
+    let active = true;
+    setLoading(true);
+    erpService
+      .getDailyTransactionsReport({
+        fromDate: from || undefined,
+        toDate: to || undefined,
+        entryType: typeFilter || undefined,
+        search: search.trim() || undefined,
+        page: 1,
+        pageSize: 200,
+      })
+      .then((res) => {
+        if (!active) return;
+        if (res.ok) {
+          setReportRows(res.data.rows);
+          setTotalDebitPaisa(res.data.totalDebitPaisa);
+          setTotalCreditPaisa(res.data.totalCreditPaisa);
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -59,9 +89,7 @@ export function DailyTransactionsPage() {
     return () => {
       active = false;
     };
-  }, []);
-
-  const invalidDateRange = Boolean(from && to && from > to);
+  }, [from, to, typeFilter, search, invalidDateRange]);
 
   const contactNameById = React.useMemo(() => {
     const map = new Map<string, string>();
@@ -72,39 +100,17 @@ export function DailyTransactionsPage() {
 
   const filteredRows = React.useMemo(() => {
     if (invalidDateRange) return [];
-    const q = search.trim().toLowerCase();
-    return journals
-      .filter((j) => {
-        if (from && j.date < from) return false;
-        if (to && j.date > to) return false;
-        if (typeFilter && j.type !== typeFilter) return false;
-        if (q) {
-          const cName = j.contactId ? contactNameById.get(j.contactId) ?? '' : '';
-          const haystack = `${j.ref} ${j.type} ${j.desc} ${cName} ${j.actorName}`.toLowerCase();
-          if (!haystack.includes(q)) return false;
-        }
-        return true;
-      })
-      .slice()
-      .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt))
-      .map((j) => ({
-        entry: j,
-        contactName: j.contactId ? contactNameById.get(j.contactId) ?? '' : '',
-        debitPaisa: j.lines.reduce((acc, l) => acc + l.debitPaisa, 0),
-        creditPaisa: j.lines.reduce((acc, l) => acc + l.creditPaisa, 0),
-      }));
-  }, [invalidDateRange, journals, from, to, typeFilter, search, contactNameById]);
+    return reportRows.map((j) => ({
+      entry: j,
+      contactName: j.contactId ? contactNameById.get(j.contactId) ?? '' : '',
+      debitPaisa: j.lines.reduce((acc, l) => acc + l.debitPaisa, 0),
+      creditPaisa: j.lines.reduce((acc, l) => acc + l.creditPaisa, 0),
+    }));
+  }, [invalidDateRange, reportRows, contactNameById]);
 
   const totals = React.useMemo(
-    () =>
-      filteredRows.reduce(
-        (acc, r) => ({
-          debitPaisa: acc.debitPaisa + r.debitPaisa,
-          creditPaisa: acc.creditPaisa + r.creditPaisa,
-        }),
-        { debitPaisa: 0, creditPaisa: 0 },
-      ),
-    [filteredRows],
+    () => ({ debitPaisa: totalDebitPaisa, creditPaisa: totalCreditPaisa }),
+    [totalDebitPaisa, totalCreditPaisa],
   );
 
   function buildExportPayload() {

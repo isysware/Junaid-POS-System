@@ -2,12 +2,11 @@ import * as React from 'react';
 import Decimal from 'decimal.js';
 import { useTranslation } from 'react-i18next';
 import {
-  computeProductStockAtDate,
   formatPaisa,
   qtyRound,
-  sumBaseQtySigned,
-  type InventoryMovement,
   type Product,
+  type ProductLedgerReport,
+  type StockReport,
 } from '@shared/index';
 import { erpService } from '@/services/erpService';
 import type { ExportColumnDef, ReportExportPayload } from '@/lib/reportExport';
@@ -32,7 +31,8 @@ export function InventoryReportsPage({ kind }: InventoryReportsPageProps) {
   const businessDate = settings?.businessDate ?? new Date().toISOString().slice(0, 10);
 
   const [products, setProducts] = React.useState<Product[]>([]);
-  const [movements, setMovements] = React.useState<InventoryMovement[]>([]);
+  const [stockReport, setStockReport] = React.useState<StockReport | null>(null);
+  const [ledgerReport, setLedgerReport] = React.useState<ProductLedgerReport | null>(null);
   const [loading, setLoading] = React.useState(true);
 
   const [from, setFrom] = React.useState(businessDate);
@@ -52,16 +52,9 @@ export function InventoryReportsPage({ kind }: InventoryReportsPageProps) {
 
   React.useEffect(() => {
     let active = true;
-    setLoading(true);
-    Promise.all([erpService.listProducts(), erpService.listInventoryMovements()])
-      .then(([pRes, mRes]) => {
-        if (!active) return;
-        if (pRes.ok) setProducts(pRes.data);
-        if (mRes.ok) setMovements(mRes.data);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    erpService.listProducts().then((pRes) => {
+      if (active && pRes.ok) setProducts(pRes.data);
+    });
     return () => {
       active = false;
     };
@@ -69,29 +62,97 @@ export function InventoryReportsPage({ kind }: InventoryReportsPageProps) {
 
   const invalidDateRange = Boolean(kind === 'productLedger' && selectedProductId && from && to && from > to);
 
-  const filteredProducts = React.useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return products.filter((p) => {
-      if (productFilter && p.id !== productFilter) return false;
-      if (q) {
-        const text = `${p.sku} ${p.name} ${p.nameUr} ${p.category} ${p.unit} ${p.barcode}`.toLowerCase();
-        if (!text.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [products, productFilter, search]);
+  React.useEffect(() => {
+    if (invalidDateRange) return;
+    let active = true;
+    setLoading(true);
+    if (kind === 'productLedger' && selectedProductId) {
+      erpService
+        .getProductLedgerReport({
+          productId: selectedProductId,
+          fromDate: from || undefined,
+          toDate: to || undefined,
+        })
+        .then((res) => {
+          if (active && res.ok) setLedgerReport(res.data);
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    } else {
+      const asOf = kind === 'productList' ? businessDate : to || businessDate;
+      erpService
+        .getStockReport({
+          asOfDate: asOf || undefined,
+          search: search.trim() || undefined,
+        })
+        .then((res) => {
+          if (active && res.ok) setStockReport(res.data);
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [kind, selectedProductId, from, to, search, businessDate, invalidDateRange]);
+
+  const productById = React.useMemo(() => {
+    const map = new Map<string, Product>();
+    products.forEach((p) => map.set(p.id, p));
+    return map;
+  }, [products]);
 
   const stockRows = React.useMemo(() => {
-    const upTo = kind === 'productList' ? businessDate : to || businessDate;
-    return filteredProducts.map((p) => ({
-      product: p,
-      ...computeProductStockAtDate(p.id, movements, upTo),
-    }));
-  }, [filteredProducts, movements, kind, to, businessDate]);
+    const rows = stockReport?.rows ?? [];
+    return rows
+      .filter((r) => !productFilter || r.productId === productFilter)
+      .map((r) => {
+        const master = productById.get(r.productId);
+        const product: Product = master ?? {
+          id: r.productId,
+          sku: r.sku,
+          name: r.name,
+          nameUr: r.nameUr ?? '',
+          category: r.category,
+          measureCategory: 'Count',
+          unit: r.unit,
+          packing: '',
+          barcode: r.barcode ?? '',
+          pictureDataUrl: '',
+          minStock: r.minStockQty,
+          cost: (r.avgCostPaisa / 100).toFixed(2),
+          wholesale: r.wholesalePrice ?? '0.00',
+          retail: r.retailPrice ?? '0.00',
+          packRatios: {},
+          openingStock: '0',
+          active: r.active ?? true,
+          hasActivity: true,
+          createdAt: '',
+          updatedAt: '',
+        };
+        return {
+          product,
+          qtyDec: new Decimal(r.onHandQty || '0'),
+          qtyText: r.onHandQty,
+          valuePaisa: r.totalValuePaisa,
+          costRatePaisa: r.avgCostPaisa,
+        };
+      });
+  }, [stockReport, productFilter, productById]);
+
+  const filteredProducts = React.useMemo(
+    () => stockRows.map((r) => r.product),
+    [stockRows],
+  );
 
   const totalStockValuePaisa = React.useMemo(
-    () => stockRows.reduce((acc, r) => acc + r.valuePaisa, 0),
-    [stockRows],
+    () =>
+      productFilter
+        ? stockRows.reduce((acc, r) => acc + r.valuePaisa, 0)
+        : (stockReport?.totalValuePaisa ?? 0),
+    [stockRows, stockReport, productFilter],
   );
 
   const selectedProduct = React.useMemo(
@@ -100,18 +161,10 @@ export function InventoryReportsPage({ kind }: InventoryReportsPageProps) {
   );
 
   const productLedgerData = React.useMemo(() => {
-    if (!selectedProduct || invalidDateRange) {
+    if (!ledgerReport || invalidDateRange) {
       return { openingQty: '0', closingQty: '0', totalInQty: '0', totalOutQty: '0', rows: [] };
     }
-    const scoped = movements
-      .filter((m) => m.productId === selectedProduct.id && (!to || m.date <= to))
-      .slice()
-      .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt));
-
-    const openingQtyStr = sumBaseQtySigned(
-      scoped.filter((m) => Boolean(from && m.date < from)).map((m) => m.qtyChange),
-    );
-    let running = new Decimal(openingQtyStr);
+    const q = search.trim().toLowerCase();
     let inDec = new Decimal(0);
     let outDec = new Decimal(0);
     const rows: Array<{
@@ -125,11 +178,9 @@ export function InventoryReportsPage({ kind }: InventoryReportsPageProps) {
       balanceQty: string;
     }> = [];
 
-    const q = search.trim().toLowerCase();
-    for (const m of scoped.filter((x) => !from || x.date >= from)) {
-      const ch = new Decimal(m.qtyChange || '0');
-      running = qtyRound(running.plus(ch));
+    for (const m of ledgerReport.rows) {
       if (q && !`${m.ref} ${m.reason}`.toLowerCase().includes(q)) continue;
+      const ch = new Decimal(m.qtyChange || '0');
       const qtyIn = ch.gt(0) ? qtyRound(ch) : new Decimal(0);
       const qtyOut = ch.lt(0) ? qtyRound(ch.neg()) : new Decimal(0);
       inDec = qtyRound(inDec.plus(qtyIn));
@@ -139,21 +190,21 @@ export function InventoryReportsPage({ kind }: InventoryReportsPageProps) {
         date: m.date,
         reason: m.reason,
         ref: m.ref,
-        unit: selectedProduct.unit,
+        unit: ledgerReport.product.unit,
         inQty: qtyIn.toString(),
         outQty: qtyOut.toString(),
-        balanceQty: running.toString(),
+        balanceQty: m.runningQty,
       });
     }
 
     return {
-      openingQty: openingQtyStr,
-      closingQty: running.toString(),
+      openingQty: ledgerReport.openingQty,
+      closingQty: ledgerReport.closingQty,
       totalInQty: inDec.toString(),
       totalOutQty: outDec.toString(),
       rows,
     };
-  }, [selectedProduct, invalidDateRange, movements, to, from, search]);
+  }, [ledgerReport, invalidDateRange, search]);
 
   const routeKey =
     kind === 'stockReport'

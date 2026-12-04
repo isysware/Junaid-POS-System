@@ -72,6 +72,15 @@ const INITIAL_SEQUENCES: ReadonlyArray<{ key: string; currentValue: number }> = 
  * without seeding any mock business data or sample user accounts.
  */
 export async function ensureSystemInitialized(client: PrismaClient = prisma): Promise<void> {
+  const [ws, unit, coaCount] = await Promise.all([
+    client.workspaceConfig.findUnique({ where: { id: 'ws_default' }, select: { id: true } }),
+    client.unitSetting.findUnique({ where: { id: 'unit_settings_default' }, select: { id: true } }),
+    client.chartAccount.count(),
+  ]);
+  if (ws && unit && coaCount >= DEFAULT_COA.length) {
+    return;
+  }
+
   const today = getLocalIsoDate(DEFAULT_TIMEZONE);
 
   await client.$transaction(async (tx) => {

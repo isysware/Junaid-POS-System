@@ -380,6 +380,71 @@ describe('I1 integration: Scenario A through HttpErpService against the real bac
     expect(must(await svc.listSettlementRecords()).length).toBeGreaterThan(0);
     expect(must(await svc.listInventoryMovements()).length).toBeGreaterThan(0);
     expect(must(await svc.listOpeningRegister()).length).toBe(2);
+
+    // Canonical /api/reports/* endpoints through HttpErpService match every Scenario A figure.
+    const [
+      dashRep,
+      tbRep,
+      pnlRep,
+      bsRep,
+      glRep,
+      cbRep,
+      dailyRep,
+      custBalRep,
+      supBalRep,
+      custLedgRep,
+      empLedgRep,
+      stkRep,
+      prodLedgRep,
+      salesRep,
+      purRep,
+      recovRep,
+      expRep,
+    ] = await Promise.all([
+      svc.getDashboardReport(),
+      svc.getTrialBalanceReport(),
+      svc.getProfitAndLossReport(),
+      svc.getBalanceSheetReport(),
+      svc.getGeneralLedgerReport({ accountCode: '1200' }),
+      svc.getCashBookReport({ accountCode: '1000' }),
+      svc.getDailyTransactionsReport({ page: 1, pageSize: 2 }),
+      svc.getContactBalancesReport({ roleScope: 'client' }),
+      svc.getContactBalancesReport({ roleScope: 'supplier' }),
+      svc.getContactLedgerReport({ contactId: customerId, roleScope: 'client' }),
+      svc.getEmployeeLedgerReport({ employeeId }),
+      svc.getStockReport(),
+      svc.getProductLedgerReport({ productId }),
+      svc.getSalesSummaryReport({ page: 1, pageSize: 1 }),
+      svc.getPurchaseSummaryReport({ page: 1, pageSize: 1 }),
+      svc.getRecoveryReport(),
+      svc.getExpensesDetailReport(),
+    ]);
+
+    expect(must(dashRep).netSalesPaisa).toBe(rupees(2900));
+    expect(must(dashRep).netProfitPaisa).toBe(rupees(1000));
+    expect(must(tbRep).isBalanced).toBe(true);
+    expect(must(tbRep).totals.closingDrPaisa).toBe(rupees(303900));
+    expect(must(pnlRep).netProfitPaisa).toBe(rupees(1000));
+    expect(must(bsRep).isBalanced).toBe(true);
+    expect(must(bsRep).totalAssetsPaisa).toBe(rupees(302000));
+    expect(must(glRep).closingSignedPaisa).toBe(rupees(900));
+    expect(must(cbRep).closingSignedPaisa).toBe(rupees(190100));
+    // Daily transactions totals cover the complete filtered dataset even when paginated (pageSize=2).
+    expect(must(dailyRep).rows).toHaveLength(2);
+    expect(must(dailyRep).totalCount).toBeGreaterThan(2);
+    expect(must(dailyRep).totalDebitPaisa).toBe(must(dailyRep).totalCreditPaisa);
+    expect(must(custBalRep).totals.receivableArPaisa).toBe(rupees(1600));
+    expect(must(supBalRep).totals.payableApPaisa).toBe(rupees(1000));
+    expect(must(custLedgRep).closing.receivablePaisa).toBe(rupees(1600));
+    expect(must(empLedgRep).totals.staffAdvancePaisa).toBe(rupees(400));
+    expect(must(stkRep).totalValuePaisa).toBe(rupees(900));
+    expect(must(prodLedgRep).closingQty).toBe('6');
+    expect(must(salesRep).rows).toHaveLength(1);
+    expect(must(salesRep).totals.netSalesPaisa).toBe(rupees(2900));
+    expect(must(purRep).rows).toHaveLength(1);
+    expect(must(purRep).totals.netPurchasesPaisa).toBe(rupees(2500));
+    expect(must(recovRep).totalRecoveredPaisa).toBe(rupees(1300));
+    expect(must(expRep).operatingExpensesPaisa).toBe(rupees(300));
   });
 
   it('serves settings, users, privileges, day-end state and real database backups', async () => {

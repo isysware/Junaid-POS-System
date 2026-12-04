@@ -2,13 +2,13 @@ import * as React from 'react';
 import { useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
-  composeLedgerNarration,
   formatPaisa,
-  sumAccountDrCr,
+  type AccountLedgerReport,
   type AccountWithBalance,
   type Contact,
   type Employee,
   type JournalEntry,
+  type TrialBalanceReport,
 } from '@shared/index';
 import { erpService } from '@/services/erpService';
 import { formatAccountSignedPaisa, type ExportColumnDef } from '@/lib/reportExport';
@@ -35,7 +35,8 @@ export function GeneralLedgerPage({ mode }: GeneralLedgerPageProps) {
   const navAccountCode = (location.state as { accountCode?: string } | null)?.accountCode;
 
   const [accounts, setAccounts] = React.useState<AccountWithBalance[]>([]);
-  const [journals, setJournals] = React.useState<JournalEntry[]>([]);
+  const [tbReport, setTbReport] = React.useState<TrialBalanceReport | null>(null);
+  const [ledgerReport, setLedgerReport] = React.useState<AccountLedgerReport | null>(null);
   const [contacts, setContacts] = React.useState<Contact[]>([]);
   const [employees, setEmployees] = React.useState<Employee[]>([]);
   const [loading, setLoading] = React.useState(true);
@@ -59,33 +60,67 @@ export function GeneralLedgerPage({ mode }: GeneralLedgerPageProps) {
 
   React.useEffect(() => {
     let active = true;
-    setLoading(true);
-    Promise.all([
-      erpService.listAccounts(),
-      erpService.listJournalEntries(),
-      erpService.listContacts(),
-      erpService.listEmployees(),
-    ])
-      .then(([accRes, jrnRes, conRes, empRes]) => {
+    Promise.all([erpService.listAccounts(), erpService.listContacts(), erpService.listEmployees()]).then(
+      ([accRes, conRes, empRes]) => {
         if (!active) return;
         if (accRes.ok) setAccounts(accRes.data);
-        if (jrnRes.ok) setJournals(jrnRes.data);
         if (conRes.ok) setContacts(conRes.data);
         if (empRes.ok) setEmployees(empRes.data);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+      },
+    );
     return () => {
       active = false;
     };
   }, []);
 
   const invalidDateRange = Boolean(from && to && from > to);
+  const targetCode = mode === 'cashbook' ? '1000' : selectedCode;
   const activeAccount = React.useMemo(
-    () => accounts.find((a) => a.code === (mode === 'cashbook' ? '1000' : selectedCode)) ?? null,
-    [accounts, mode, selectedCode],
+    () =>
+      ledgerReport?.account ??
+      accounts.find((a) => a.code === targetCode) ??
+      null,
+    [ledgerReport, accounts, targetCode],
   );
+
+  React.useEffect(() => {
+    if (invalidDateRange) return;
+    let active = true;
+    setLoading(true);
+    if (mode === 'gl' && !targetCode) {
+      erpService
+        .getTrialBalanceReport({ toDate: to || undefined })
+        .then((res) => {
+          if (active && res.ok) setTbReport(res.data);
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    } else {
+      const req =
+        mode === 'cashbook'
+          ? erpService.getCashBookReport({
+              accountCode: '1000',
+              fromDate: from || undefined,
+              toDate: to || undefined,
+            })
+          : erpService.getGeneralLedgerReport({
+              accountCode: targetCode,
+              fromDate: from || undefined,
+              toDate: to || undefined,
+            });
+      req
+        .then((res) => {
+          if (active && res.ok) setLedgerReport(res.data);
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [mode, targetCode, from, to, invalidDateRange]);
 
   const contactNameById = React.useMemo(() => {
     const map = new Map<string, string>();
@@ -96,71 +131,47 @@ export function GeneralLedgerPage({ mode }: GeneralLedgerPageProps) {
 
   const directoryRows = React.useMemo(() => {
     const q = search.trim().toLowerCase();
-    const asOf = to ? journals.filter((j) => j.date <= to) : journals;
-    return accounts
-      .filter((a) => !q || `${a.code} ${a.name} ${a.subGroup}`.toLowerCase().includes(q))
-      .map((a) => {
-        const bal = sumAccountDrCr(asOf, a.code).signedPaisa;
-        return { account: a, debitPaisa: Math.max(bal, 0), creditPaisa: Math.max(-bal, 0) };
-      });
-  }, [accounts, journals, search, to]);
+    const rows = tbReport?.rows ?? [];
+    return rows
+      .filter((r) => !q || `${r.code} ${r.name} ${r.subGroup}`.toLowerCase().includes(q))
+      .map((r) => ({
+        account: { code: r.code, name: r.name, subGroup: r.subGroup, type: r.type },
+        debitPaisa: r.closingDrPaisa,
+        creditPaisa: r.closingCrPaisa,
+      }));
+  }, [tbReport, search]);
 
   const statementData = React.useMemo(() => {
-    if (!activeAccount || invalidDateRange) {
+    if (!ledgerReport || invalidDateRange) {
       return { openingPaisa: 0, closingPaisa: 0, periodDrPaisa: 0, periodCrPaisa: 0, rows: [] };
     }
     const q = search.trim().toLowerCase();
-    const scoped = journals
-      .filter((j) => (!contactFilter || j.contactId === contactFilter) && (!to || j.date <= to))
-      .slice()
-      .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt));
-
-    const allLines = scoped.flatMap((j) =>
-      j.lines
-        .filter((l) => l.accountCode === activeAccount.code)
-        .map((l) => ({ j, l })),
-    );
-
-    const openingPaisa = allLines
-      .filter(({ j }) => Boolean(from && j.date < from))
-      .reduce((acc, { l }) => acc + l.debitPaisa - l.creditPaisa, 0);
-
-    let running = openingPaisa;
-    let periodDrPaisa = 0;
-    let periodCrPaisa = 0;
-    const rows: Array<{
-      entry: JournalEntry;
-      debitPaisa: number;
-      creditPaisa: number;
-      runningPaisa: number;
-      narration: string;
-    }> = [];
-
-    for (const { j, l } of allLines.filter(({ j }) => !from || j.date >= from)) {
-      const cName = j.contactId ? contactNameById.get(j.contactId) ?? '' : '';
-      const text = `${j.ref} ${j.desc} ${l.note ?? ''} ${cName}`.toLowerCase();
-      const fullNarr = composeLedgerNarration(j.desc, l.note, cName);
-      running += l.debitPaisa - l.creditPaisa;
-      if (q && !text.includes(q)) continue;
-      periodDrPaisa += l.debitPaisa;
-      periodCrPaisa += l.creditPaisa;
-      rows.push({
-        entry: j,
-        debitPaisa: l.debitPaisa,
-        creditPaisa: l.creditPaisa,
-        runningPaisa: running,
-        narration: fullNarr,
-      });
-    }
+    const filteredRows = q
+      ? ledgerReport.rows.filter((r) =>
+          `${r.ref} ${r.description} ${r.actorName}`.toLowerCase().includes(q),
+        )
+      : ledgerReport.rows;
 
     return {
-      openingPaisa,
-      closingPaisa: running,
-      periodDrPaisa,
-      periodCrPaisa,
-      rows,
+      openingPaisa: ledgerReport.openingSignedPaisa,
+      closingPaisa: ledgerReport.closingSignedPaisa,
+      periodDrPaisa: q
+        ? filteredRows.reduce((s, r) => s + r.debitPaisa, 0)
+        : ledgerReport.periodDebitPaisa,
+      periodCrPaisa: q
+        ? filteredRows.reduce((s, r) => s + r.creditPaisa, 0)
+        : ledgerReport.periodCreditPaisa,
+      rows: filteredRows,
     };
-  }, [activeAccount, invalidDateRange, journals, contactFilter, to, from, search, contactNameById]);
+  }, [ledgerReport, invalidDateRange, search]);
+
+  async function openVoucherModal(entryId: string) {
+    const res = await erpService.listJournalEntries();
+    if (res.ok) {
+      const found = res.data.find((j) => j.id === entryId) ?? null;
+      setModalEntry(found);
+    }
+  }
 
   const title = mode === 'cashbook' ? t('routes.cashbook') : t('routes.gl');
   const subtitle = mode === 'cashbook' ? t('routeSummaries.cashbook') : t('routeSummaries.gl');
@@ -229,13 +240,13 @@ export function GeneralLedgerPage({ mode }: GeneralLedgerPageProps) {
               { text: formatAccountSignedPaisa(statementData.openingPaisa) },
             ],
             ...statementData.rows.map((r) => [
-              { text: r.entry.date },
-              { text: r.entry.ref },
-              { text: r.narration },
+              { text: r.date },
+              { text: r.ref },
+              { text: r.description },
               { text: activeAccount?.name ?? '' },
               { text: formatPaisa(r.debitPaisa), numeric: r.debitPaisa / 100 },
               { text: formatPaisa(r.creditPaisa), numeric: r.creditPaisa / 100 },
-              { text: formatAccountSignedPaisa(r.runningPaisa) },
+              { text: formatAccountSignedPaisa(r.runningSignedPaisa) },
             ]),
           ],
           totals: [
@@ -396,14 +407,14 @@ export function GeneralLedgerPage({ mode }: GeneralLedgerPageProps) {
                     <td className="px-3 py-2.5 text-center">—</td>
                   </tr>
                   {statementData.rows.map((row, idx) => (
-                    <tr key={`${row.entry.id}-${idx}`} className="border-t border-line-soft even:bg-row-alt hover:bg-brand-tint/50">
+                    <tr key={`${row.entryId}-${idx}`} className="border-t border-line-soft even:bg-row-alt hover:bg-brand-tint/50">
                       <td className="num whitespace-nowrap px-3 py-2.5">
-                        <bdi dir="ltr">{row.entry.date}</bdi>
+                        <bdi dir="ltr">{row.date}</bdi>
                       </td>
                       <td className="whitespace-nowrap px-3 py-2.5 font-medium text-ink">
-                        <bdi className="num-ltr">{row.entry.ref}</bdi>
+                        <bdi className="num-ltr">{row.ref}</bdi>
                       </td>
-                      <td className="max-w-[360px] px-3 py-2.5">{row.narration}</td>
+                      <td className="max-w-[360px] px-3 py-2.5">{row.description}</td>
                       <td className="num whitespace-nowrap px-3 py-2.5 text-end">
                         <bdi dir="ltr">{formatPaisa(row.debitPaisa)}</bdi>
                       </td>
@@ -411,10 +422,10 @@ export function GeneralLedgerPage({ mode }: GeneralLedgerPageProps) {
                         <bdi dir="ltr">{formatPaisa(row.creditPaisa)}</bdi>
                       </td>
                       <td className="num whitespace-nowrap px-3 py-2.5 text-end font-medium">
-                        <bdi dir="ltr">{formatAccountSignedPaisa(row.runningPaisa)}</bdi>
+                        <bdi dir="ltr">{formatAccountSignedPaisa(row.runningSignedPaisa)}</bdi>
                       </td>
                       <td className="whitespace-nowrap px-3 py-2.5 text-center">
-                        <Button type="button" size="sm" onClick={() => setModalEntry(row.entry)}>
+                        <Button type="button" size="sm" onClick={() => void openVoucherModal(row.entryId)}>
                           {t('common.view')}
                         </Button>
                       </td>

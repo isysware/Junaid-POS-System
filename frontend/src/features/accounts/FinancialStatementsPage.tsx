@@ -1,11 +1,9 @@
 import * as React from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  computeBalanceSheet,
-  computeTrialBalance,
   formatPaisa,
-  type AccountWithBalance,
-  type JournalEntry,
+  type BalanceSheetReport,
+  type TrialBalanceReport,
 } from '@shared/index';
 import { erpService } from '@/services/erpService';
 import type { ExportColumnDef, ReportExportPayload } from '@/lib/reportExport';
@@ -25,8 +23,8 @@ export function FinancialStatementsPage({ kind }: FinancialStatementsPageProps) 
   const settings = useAppStore((s) => s.settings);
   const businessDate = settings?.businessDate ?? new Date().toISOString().slice(0, 10);
 
-  const [accounts, setAccounts] = React.useState<AccountWithBalance[]>([]);
-  const [journals, setJournals] = React.useState<JournalEntry[]>([]);
+  const [tbData, setTbData] = React.useState<TrialBalanceReport | null>(null);
+  const [bsData, setBsData] = React.useState<BalanceSheetReport | null>(null);
   const [loading, setLoading] = React.useState(true);
 
   const [from, setFrom] = React.useState('');
@@ -39,27 +37,42 @@ export function FinancialStatementsPage({ kind }: FinancialStatementsPageProps) 
     setSearch('');
   }, [kind, businessDate]);
 
+  const invalidDateRange = Boolean(from && to && from > to);
+
   React.useEffect(() => {
+    if (invalidDateRange) return;
     let active = true;
     setLoading(true);
-    Promise.all([erpService.listAccounts(), erpService.listJournalEntries()])
-      .then(([accRes, jrnRes]) => {
-        if (!active) return;
-        if (accRes.ok) setAccounts(accRes.data);
-        if (jrnRes.ok) setJournals(jrnRes.data);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    const filters = { fromDate: from || undefined, toDate: to || undefined };
+    const req =
+      kind === 'tb'
+        ? erpService.getTrialBalanceReport(filters).then((res) => {
+            if (active && res.ok) setTbData(res.data);
+          })
+        : erpService.getBalanceSheetReport(filters).then((res) => {
+            if (active && res.ok) setBsData(res.data);
+          });
+    req.finally(() => {
+      if (active) setLoading(false);
+    });
     return () => {
       active = false;
     };
-  }, []);
+  }, [kind, from, to, invalidDateRange]);
 
-  const invalidDateRange = Boolean(from && to && from > to);
-
-  const tbReport = React.useMemo(() => {
-    const raw = computeTrialBalance(accounts, journals, from || undefined, to || undefined);
+  const tbReport = React.useMemo<TrialBalanceReport>(() => {
+    const raw: TrialBalanceReport = tbData ?? {
+      rows: [],
+      totals: {
+        openingDrPaisa: 0,
+        openingCrPaisa: 0,
+        periodDrPaisa: 0,
+        periodCrPaisa: 0,
+        closingDrPaisa: 0,
+        closingCrPaisa: 0,
+      },
+      isBalanced: true,
+    };
     const q = search.trim().toLowerCase();
     if (!q) return raw;
     const rows = raw.rows.filter((r) => `${r.code} ${r.name} ${r.subGroup}`.toLowerCase().includes(q));
@@ -89,11 +102,25 @@ export function FinancialStatementsPage({ kind }: FinancialStatementsPageProps) 
         totals.periodDrPaisa === totals.periodCrPaisa &&
         totals.closingDrPaisa === totals.closingCrPaisa,
     };
-  }, [accounts, journals, from, to, search]);
+  }, [tbData, search]);
 
-  const bsReport = React.useMemo(
-    () => computeBalanceSheet(accounts, journals, from || undefined, to || undefined),
-    [accounts, journals, from, to],
+  const bsReport = React.useMemo<BalanceSheetReport>(
+    () =>
+      bsData ?? {
+        assets: { type: 'Asset', groups: [], totalPaisa: 0 },
+        liabilities: { type: 'Liability', groups: [], totalPaisa: 0 },
+        equity: { type: 'Equity', groups: [], totalPaisa: 0 },
+        priorProfitPaisa: 0,
+        periodProfitPaisa: 0,
+        netProfitPaisa: 0,
+        totalAssetsPaisa: 0,
+        totalLiabilitiesPaisa: 0,
+        totalEquityIncludingProfitPaisa: 0,
+        totalLiabilitiesAndEquityPaisa: 0,
+        balanceDifferencePaisa: 0,
+        isBalanced: true,
+      },
+    [bsData],
   );
 
   const title = kind === 'tb' ? t('routes.tb') : t('routes.bs');

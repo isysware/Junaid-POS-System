@@ -678,6 +678,8 @@ export interface DayClosingAccountSummary {
   receivedPaisa: number;
   paidPaisa: number;
   closingPaisa: number;
+  actualPaisa?: number;
+  variancePaisa?: number;
 }
 
 export interface DayClosingRecord {
@@ -687,6 +689,10 @@ export interface DayClosingRecord {
   purchasesCount: number;
   returnsCount: number;
   voucherCount: number;
+  expectedCashPaisa?: number;
+  actualCashPaisa?: number;
+  variancePaisa?: number;
+  varianceReason?: string;
   accounts: DayClosingAccountSummary[];
   closedBy: string;
   closedAt: string;
@@ -742,3 +748,271 @@ export interface SupplierPurchaseReferencesPayload {
 }
 
 export type ResetDemoMode = 'all' | 'transactions';
+
+export interface DashboardReport {
+  businessDate: string;
+  filters: { fromDate: string | null; toDate: string | null };
+  salesCount: number;
+  purchasesCount: number;
+  netSalesPaisa: number;
+  operatingExpensesPaisa: number;
+  cogsPaisa?: number;
+  grossProfitPaisa?: number;
+  netProfitPaisa?: number;
+  cashBankBalances: Array<{ code: string; name: string; balancePaisa: number }>;
+  totalCashBankPaisa: number;
+  receivablesPaisa: number;
+  payablesPaisa: number;
+  inventoryGlPaisa: number;
+  fifoInventoryValuePaisa: number;
+  lowStockAlerts: Array<{
+    productId: string;
+    sku: string;
+    name: string;
+    onHandQty: string;
+    minStockQty: string;
+  }>;
+  recentDocuments: Array<{
+    id: string;
+    ref: string;
+    kind: string;
+    date: string;
+    totalPaisa: number;
+    actorName: string;
+  }>;
+}
+
+export interface AccountLedgerReportRow {
+  entryId: string;
+  ref: string;
+  date: string;
+  type: string;
+  description: string;
+  debitPaisa: number;
+  creditPaisa: number;
+  runningSignedPaisa: number;
+  actorName: string;
+}
+
+export interface AccountLedgerReport {
+  account: ChartAccount;
+  cashBankAccounts: ChartAccount[];
+  filters: { fromDate: string | null; toDate: string | null };
+  openingSignedPaisa: number;
+  periodDebitPaisa: number;
+  periodCreditPaisa: number;
+  closingSignedPaisa: number;
+  rows: AccountLedgerReportRow[];
+}
+
+export interface DailyTransactionsReport {
+  totalCount: number;
+  page: number;
+  pageSize: number;
+  totalDebitPaisa: number;
+  totalCreditPaisa: number;
+  rows: JournalEntry[];
+}
+
+export interface ContactLedgerReportRow {
+  entryId: string;
+  ref: string;
+  date: string;
+  type: string;
+  accountCode: string;
+  description: string;
+  returnReason?: string;
+  debitPaisa: number;
+  creditPaisa: number;
+  actorName: string;
+}
+
+export interface ContactPositionSnapshot {
+  receivablePaisa: number;
+  payablePaisa: number;
+  netPositionPaisa: number;
+  sides: ContactSideBalances;
+}
+
+export interface ContactLedgerReport {
+  contact: { id: string; code: string; name: string; nameUr?: string; address?: string; phone?: string };
+  roleScope: 'client' | 'supplier' | 'party';
+  opening: ContactPositionSnapshot;
+  closing: ContactPositionSnapshot;
+  rows: ContactLedgerReportRow[];
+}
+
+export interface ContactBalancesReportRow extends ContactSideBalances {
+  code: string;
+  name: string;
+  nameUr?: string;
+  phone: string;
+  address?: string;
+  active?: boolean;
+  receivablePaisa: number;
+  payablePaisa: number;
+}
+
+export interface ContactBalancesReport {
+  roleScope: 'client' | 'supplier' | 'party';
+  asOfDate: string | null;
+  totals: {
+    receivableArPaisa: number;
+    payableApPaisa: number;
+    customerAdvancePaisa: number;
+    supplierAdvancePaisa: number;
+  };
+  rows: ContactBalancesReportRow[];
+}
+
+export interface EmployeeLedgerReport {
+  summaries: Array<{
+    employeeId: string;
+    code: string;
+    name: string;
+    staffAdvancePaisa: number;
+    salaryPayablePaisa: number;
+  }>;
+  totals: {
+    staffAdvancePaisa: number;
+    salaryPayablePaisa: number;
+  };
+  accruals: Array<{
+    id: string;
+    ref: string;
+    employeeId: string;
+    date: string;
+    amountPaisa: number;
+    paidPaisa: number;
+    note: string;
+  }>;
+  entries: JournalEntry[];
+}
+
+export interface StockReportRow {
+  productId: string;
+  sku: string;
+  name: string;
+  nameUr?: string;
+  barcode?: string;
+  category: string;
+  unit: string;
+  retailPrice?: string;
+  wholesalePrice?: string;
+  active?: boolean;
+  onHandQty: string;
+  totalValuePaisa: number;
+  avgCostPaisa: number;
+  minStockQty: string;
+}
+
+export interface StockReport {
+  asOfDate: string | null;
+  totalValuePaisa: number;
+  rows: StockReportRow[];
+}
+
+export interface ProductLedgerReportRow extends InventoryMovement {
+  runningQty: string;
+  runningValuePaisa: number;
+}
+
+export interface ProductLedgerReport {
+  product: { id: string; sku: string; name: string; unit: string };
+  openingQty: string;
+  openingValuePaisa: number;
+  closingQty: string;
+  closingValuePaisa: number;
+  rows: ProductLedgerReportRow[];
+}
+
+export interface SalesSummaryReportRow {
+  id: string;
+  ref: string;
+  date: string;
+  saleType: string | null;
+  contactId: string | null;
+  totalPaisa: number;
+  paidPaisa: number;
+  costPaisa?: number;
+  returnedPaisa: number;
+  actorName: string;
+}
+
+export interface SalesSummaryReport {
+  totalCount: number;
+  page: number;
+  pageSize: number;
+  totals: {
+    grossSalesPaisa: number;
+    discountsPaisa: number;
+    chargesPaisa: number;
+    returnsPaisa: number;
+    netSalesPaisa: number;
+    retailSalesPaisa: number;
+    wholesaleSalesPaisa: number;
+    cogsPaisa?: number;
+    grossProfitPaisa?: number;
+    paidPaisa: number;
+  };
+  rows: SalesSummaryReportRow[];
+}
+
+export interface PurchaseSummaryReportRow {
+  id: string;
+  ref: string;
+  date: string;
+  contactId: string | null;
+  supplierRef: string | null;
+  supplierPurchaseRef: string | null;
+  totalPaisa: number;
+  paidPaisa: number;
+  returnedPaisa: number;
+  actorName: string;
+}
+
+export interface PurchaseSummaryReport {
+  totalCount: number;
+  page: number;
+  pageSize: number;
+  totals: {
+    grossPurchasesPaisa: number;
+    discountsPaisa: number;
+    returnsPaisa: number;
+    netPurchasesPaisa: number;
+    paidPaisa: number;
+  };
+  rows: PurchaseSummaryReportRow[];
+}
+
+export interface RecoveryReportRow {
+  id: string;
+  ref: string;
+  date: string;
+  contactId: string;
+  docId: string | null;
+  accountCode: string;
+  amountPaisa: number;
+}
+
+export interface RecoveryReport {
+  totalRecoveredPaisa: number;
+  rows: RecoveryReportRow[];
+}
+
+export interface ExpensesDetailReportRow {
+  id: string;
+  ref: string;
+  date: string;
+  accountCode: string;
+  paymentAccountCode: string;
+  amountPaisa: number;
+  note: string;
+  actorName: string;
+}
+
+export interface ExpensesDetailReport {
+  operatingExpensesPaisa: number;
+  operatingExpenseLines: Array<{ code: string; name: string; amountPaisa: number }>;
+  rows: ExpensesDetailReportRow[];
+}
