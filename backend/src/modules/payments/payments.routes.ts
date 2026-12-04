@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { READ_ACCESS } from '../../common/security/readAccess';
 import { z } from 'zod';
 import { forbiddenError } from '../../common/errors/AppError';
 import { validateZod } from '../../common/validation/zodValidate';
@@ -79,7 +80,7 @@ paymentsRouter.get(
   validateZod(openItemsQuerySchema, 'query'),
   async (req, res, next) => {
     try {
-      const { contactId, side } = req.query as { contactId: string; side: 'sale' | 'purchase' };
+      const { contactId, side } = req.validatedQuery as { contactId: string; side: 'sale' | 'purchase' };
       const items = await listEligibleOpenItems(contactId, side);
       res.status(200).json({ items });
     } catch (error) {
@@ -90,11 +91,11 @@ paymentsRouter.get(
 
 paymentsRouter.get(
   '/contact-balances',
-  requireAnyRoutePermission([...ALL_PAYMENT_ROUTES, 'creditSale', 'purchase', 'purchaseReturns']),
+  requireAnyRoutePermission(READ_ACCESS.contactBalances),
   validateZod(contactBalancesQuerySchema, 'query'),
   async (req, res, next) => {
     try {
-      const { contactId } = req.query as { contactId?: string };
+      const { contactId } = req.validatedQuery as { contactId?: string };
       const balances = await getContactSideBalances(contactId);
       res.status(200).json({ balances });
     } catch (error) {
@@ -105,7 +106,7 @@ paymentsRouter.get(
 
 paymentsRouter.get(
   '/staff-balances',
-  requireRoutePermission('staffPay'),
+  requireAnyRoutePermission(READ_ACCESS.staffBalances),
   async (_req, res, next) => {
     try {
       const balances = await listStaffBalances();
@@ -118,11 +119,11 @@ paymentsRouter.get(
 
 paymentsRouter.get(
   '/salary-accruals',
-  requireRoutePermission('staffPay'),
+  requireAnyRoutePermission(READ_ACCESS.salaryAccruals),
   validateZod(salaryQuerySchema, 'query'),
   async (req, res, next) => {
     try {
-      const { employeeId } = req.query as { employeeId?: string };
+      const { employeeId } = req.validatedQuery as { employeeId?: string };
       const accruals = await listSalaryAccruals(employeeId);
       res.status(200).json({ accruals });
     } catch (error) {
@@ -166,7 +167,7 @@ paymentsRouter.get(
 
 paymentsRouter.get(
   '/settlements',
-  requireAnyRoutePermission([...ALL_PAYMENT_ROUTES]),
+  requireAnyRoutePermission(READ_ACCESS.settlements),
   async (_req, res, next) => {
     try {
       const settlements = await listSettlementRecords();
@@ -183,7 +184,7 @@ paymentsRouter.get(
   validateZod(paymentJournalsQuerySchema, 'query'),
   async (req, res, next) => {
     try {
-      const routeKind = (req.query as { routeKind: PaymentRouteKind }).routeKind;
+      const routeKind = (req.validatedQuery as { routeKind: PaymentRouteKind }).routeKind;
       const journals = await listPaymentJournals(routeKind);
       res.status(200).json({ journals });
     } catch (error) {

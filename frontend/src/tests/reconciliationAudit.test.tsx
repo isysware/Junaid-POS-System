@@ -605,9 +605,11 @@ describe('Independent Accounting Reconciliation & Dual-Role Party Acceptance Aud
     const snap = await erpService.createBackupSnapshot('Manual', { requestId: createRequestId() });
     expect(snap.ok).toBe(true);
     if (snap.ok) {
-      const rest = await erpService.restoreBackupSnapshot(snap.data.jsonText, {
-        requestId: createRequestId(),
-      });
+      expect(snap.data.meta).not.toBeNull();
+      const rest = await erpService.restoreBackup(
+        { kind: 'history', backupId: snap.data.meta!.id },
+        { requestId: createRequestId() },
+      );
       expect(rest.ok).toBe(true);
       if (rest.ok) {
         expect(rest.data.restoredSchemaVersion).toBe(6);

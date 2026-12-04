@@ -1,7 +1,8 @@
 ﻿import * as React from 'react';
 import { useTranslation } from 'react-i18next';
 import { Download, FolderOpen, RotateCcw, Upload } from 'lucide-react';
-import type { DemoBackupMeta } from '@shared/index';
+import { useNavigate } from 'react-router-dom';
+import type { BackupRestoreSource, DemoBackupMeta } from '@shared/index';
 import { erpService } from '@/services/erpService';
 import { createRequestId } from '@/lib/utils';
 import { formatLocalDateTime, resolveTimezone } from '@/lib/date';
@@ -27,14 +28,13 @@ interface DirectoryHandleLike {
     opts: { create: boolean },
   ) => Promise<{
     createWritable: () => Promise<{
-      write: (data: string) => Promise<void>;
+      write: (data: Blob) => Promise<void>;
       close: () => Promise<void>;
     }>;
   }>;
 }
 
-function triggerJsonDownload(fileName: string, jsonText: string) {
-  const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+function triggerFileDownload(fileName: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -45,21 +45,27 @@ function triggerJsonDownload(fileName: string, jsonText: string) {
 
 export function DataBackupPage() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const settings = useAppStore((s) => s.settings);
   const storageBackend = useAppStore((s) => s.storageBackend);
   const bootstrap = useAppStore((s) => s.bootstrap);
+  const endSession = useAppStore((s) => s.endSession);
   const showToast = useAppStore((s) => s.showToast);
   const tz = resolveTimezone(settings?.timezone);
 
   const [history, setHistory] = React.useState<DemoBackupMeta[]>([]);
   const [autoBackupEnabled, setAutoBackupEnabled] = React.useState(true);
   const [lastSavedAt, setLastSavedAt] = React.useState('');
+  const [storagePaths, setStoragePaths] = React.useState<{ db: string; backups: string }>({
+    db: '',
+    backups: '',
+  });
   const [folderHandle, setFolderHandle] = React.useState<DirectoryHandleLike | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
-  const [pendingRestoreJson, setPendingRestoreJson] = React.useState<{
+  const [pendingRestore, setPendingRestore] = React.useState<{
     label: string;
-    jsonText: string;
+    source: BackupRestoreSource;
   } | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
 
@@ -69,11 +75,18 @@ export function DataBackupPage() {
       erpService.getBackupPreferences(),
     ]);
     if (histRes.ok) setHistory(histRes.data);
+    else setErrorMsg(t(histRes.error.message, histRes.error.message));
     if (prefRes.ok) {
       setAutoBackupEnabled(prefRes.data.autoBackupEnabled);
       setLastSavedAt(prefRes.data.lastSavedAt);
+      setStoragePaths({
+        db: prefRes.data.databasePath ?? '',
+        backups: prefRes.data.backupDirectory ?? '',
+      });
+    } else {
+      setErrorMsg(t(prefRes.error.message, prefRes.error.message));
     }
-  }, []);
+  }, [t]);
 
   React.useEffect(() => {
     void loadData();
@@ -109,14 +122,28 @@ export function DataBackupPage() {
         return;
       }
 
+      const created = res.data.meta;
+      if (!created) {
+        setErrorMsg(t('utilities.backupDownloadFailed'));
+        return;
+      }
+      // The verified backup now exists in the local backup history. Also hand the user a copy.
+      const file = await erpService.downloadBackupFile(created.id);
+      if (!file.ok) {
+        await loadData();
+        setErrorMsg(t(file.error.message, file.error.message));
+        return;
+      }
+      const fileName = file.data.fileName || created.fileName;
+
       let savedToFolder = false;
       if (folderHandle) {
         try {
           const perm = await folderHandle.queryPermission({ mode: 'readwrite' });
           if (perm === 'granted') {
-            const fh = await folderHandle.getFileHandle(res.data.meta.fileName, { create: true });
+            const fh = await folderHandle.getFileHandle(fileName, { create: true });
             const writable = await fh.createWritable();
-            await writable.write(res.data.jsonText);
+            await writable.write(file.data.blob);
             await writable.close();
             savedToFolder = true;
           }
@@ -126,7 +153,7 @@ export function DataBackupPage() {
       }
 
       if (!savedToFolder) {
-        triggerJsonDownload(res.data.meta.fileName, res.data.jsonText);
+        triggerFileDownload(fileName, file.data.blob);
       }
 
       showToast(
@@ -144,6 +171,8 @@ export function DataBackupPage() {
     if (res.ok) {
       setAutoBackupEnabled(res.data.autoBackupEnabled);
       await loadData();
+    } else {
+      setErrorMsg(t(res.error.message, res.error.message));
     }
   }
 
@@ -151,60 +180,57 @@ export function DataBackupPage() {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    file.text().then((text) => {
-      setErrorMsg(null);
-      setPendingRestoreJson({ label: file.name, jsonText: text });
-    });
+    setErrorMsg(null);
+    setPendingRestore({ label: file.name, source: { kind: 'file', fileName: file.name, blob: file } });
   }
 
-  async function handleRestorePreviousSafety() {
-    const target = history.find((b) => b.type === 'Before Restore') ?? history[0];
+  function handleRestorePreviousSafety() {
+    const usable = history.filter((b) => b.status !== 'FAILED');
+    const target = usable.find((b) => b.type === 'Before Restore') ?? usable[0];
     if (!target) {
       setErrorMsg(t('utilities.noBackupToRestore'));
       return;
     }
-    const res = await erpService.getBackupSnapshotText(target.id);
-    if (!res.ok) {
-      setErrorMsg(t(res.error.message, res.error.message));
-      return;
-    }
     setErrorMsg(null);
-    setPendingRestoreJson({ label: res.data.meta.fileName, jsonText: res.data.jsonText });
+    setPendingRestore({ label: target.fileName, source: { kind: 'history', backupId: target.id } });
   }
 
-  async function handleRestoreArchived(meta: DemoBackupMeta) {
-    const res = await erpService.getBackupSnapshotText(meta.id);
-    if (!res.ok) {
-      setErrorMsg(t(res.error.message, res.error.message));
-      return;
-    }
+  function handleRestoreArchived(meta: DemoBackupMeta) {
     setErrorMsg(null);
-    setPendingRestoreJson({ label: meta.fileName, jsonText: res.data.jsonText });
+    setPendingRestore({ label: meta.fileName, source: { kind: 'history', backupId: meta.id } });
   }
 
   async function handleDownloadArchived(meta: DemoBackupMeta) {
-    const res = await erpService.getBackupSnapshotText(meta.id);
+    setErrorMsg(null);
+    const res = await erpService.downloadBackupFile(meta.id);
     if (!res.ok) {
       setErrorMsg(t(res.error.message, res.error.message));
       return;
     }
-    triggerJsonDownload(res.data.meta.fileName, res.data.jsonText);
+    triggerFileDownload(res.data.fileName || meta.fileName, res.data.blob);
   }
 
   async function confirmRestore() {
-    if (!pendingRestoreJson) return;
+    if (!pendingRestore) return;
     setBusy(true);
     setErrorMsg(null);
     try {
-      const res = await erpService.restoreBackupSnapshot(pendingRestoreJson.jsonText, {
+      const res = await erpService.restoreBackup(pendingRestore.source, {
         requestId: createRequestId(),
       });
       if (!res.ok) {
         setErrorMsg(t(res.error.message, res.error.message));
-        setPendingRestoreJson(null);
+        setPendingRestore(null);
         return;
       }
-      setPendingRestoreJson(null);
+      setPendingRestore(null);
+      if (res.data.requiresReauth) {
+        // The restored database has its own users and every session was revoked.
+        endSession('utilities.restoreSuccessSignIn');
+        await bootstrap();
+        navigate('/login', { replace: true });
+        return;
+      }
       await bootstrap();
       await loadData();
       showToast(t('utilities.restoreSuccess'), 'success');
@@ -213,7 +239,7 @@ export function DataBackupPage() {
     }
   }
 
-  const lastBackup = history[0] ?? null;
+  const lastBackup = history.find((b) => b.status !== 'FAILED') ?? null;
 
   return (
     <div className="space-y-4">
@@ -225,9 +251,11 @@ export function DataBackupPage() {
             <div>
               <div className="text-[11px] text-muted">{t('utilities.liveStorageDemo')}</div>
               <div className="font-semibold text-navy">
-                {storageBackend === 'indexeddb'
-                  ? t('utilities.localBrowserIndexedDb')
-                  : t('utilities.memoryFallbackStorage')}
+                {storageBackend === 'sqlite'
+                  ? t('utilities.localSqliteDatabase')
+                  : storageBackend === 'indexeddb'
+                    ? t('utilities.localBrowserIndexedDb')
+                    : t('utilities.memoryFallbackStorage')}
               </div>
               <div className="text-[11.5px] text-muted">
                 {t('utilities.lastSaved')}:{' '}
@@ -295,7 +323,7 @@ export function DataBackupPage() {
             <input
               ref={fileInputRef}
               type="file"
-              accept=".json,application/json"
+              accept=".db,.sqlite,.sqlite3,application/x-sqlite3,application/octet-stream"
               className="hidden"
               onChange={handleFileSelected}
             />
@@ -306,8 +334,8 @@ export function DataBackupPage() {
 
             <Button
               type="button"
-              disabled={busy || history.length === 0}
-              onClick={() => void handleRestorePreviousSafety()}
+              disabled={busy || !lastBackup}
+              onClick={() => handleRestorePreviousSafety()}
             >
               <RotateCcw className="h-4 w-4" />
               <span>{t('utilities.restorePreviousCopy')}</span>
@@ -344,16 +372,31 @@ export function DataBackupPage() {
                     </td>
                     <td className="px-3 py-2.5">
                       <Badge variant={b.type === 'Before Restore' ? 'due' : 'default'}>{b.type}</Badge>
+                      {b.status === 'FAILED' ? (
+                        <Badge variant="due" className="ms-1.5">
+                          {t('utilities.backupFailedStatus')}
+                        </Badge>
+                      ) : null}
                     </td>
                     <td className="px-3 py-2.5 font-mono text-[12px]">
                       <bdi dir="ltr">{b.fileName}</bdi>
                     </td>
                     <td className="px-3 py-2.5 text-center">
                       <div className="flex justify-center gap-1.5">
-                        <Button type="button" size="sm" onClick={() => void handleDownloadArchived(b)}>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={busy || b.status === 'FAILED'}
+                          onClick={() => void handleDownloadArchived(b)}
+                        >
                           {t('utilities.downloadBtn')}
                         </Button>
-                        <Button type="button" size="sm" onClick={() => void handleRestoreArchived(b)}>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={busy || b.status === 'FAILED'}
+                          onClick={() => handleRestoreArchived(b)}
+                        >
                           {t('utilities.restoreBtn')}
                         </Button>
                       </div>
@@ -368,37 +411,49 @@ export function DataBackupPage() {
 
       <Panel title={t('utilities.desktopStoragePreview')} padded>
         <div className="grid gap-3 text-[12.5px] md:grid-cols-2">
-          <div>
-            <div className="text-[11px] text-muted">{t('utilities.plannedDbPath')}</div>
-            <code className="mt-1 block rounded bg-canvas px-2.5 py-1.5 font-mono text-[12px] text-ink" dir="ltr">
-              D:\iSysware ERP Data\Database\trading_erp.sqlite
-            </code>
-          </div>
-          <div>
-            <div className="text-[11px] text-muted">{t('utilities.plannedBackupPath')}</div>
-            <code className="mt-1 block rounded bg-canvas px-2.5 py-1.5 font-mono text-[12px] text-ink" dir="ltr">
-              D:\iSysware ERP Data\Backups
-            </code>
-          </div>
-          <p className="text-[12px] text-muted md:col-span-2">{t('utilities.nativeSqliteDeferredNote')}</p>
+          {storagePaths.db ? (
+            <div>
+              <div className="text-[11px] text-muted">{t('utilities.plannedDbPath')}</div>
+              <code
+                className="mt-1 block break-all rounded bg-canvas px-2.5 py-1.5 font-mono text-[12px] text-ink"
+                dir="ltr"
+              >
+                {storagePaths.db}
+              </code>
+            </div>
+          ) : null}
+          {storagePaths.backups ? (
+            <div>
+              <div className="text-[11px] text-muted">{t('utilities.plannedBackupPath')}</div>
+              <code
+                className="mt-1 block break-all rounded bg-canvas px-2.5 py-1.5 font-mono text-[12px] text-ink"
+                dir="ltr"
+              >
+                {storagePaths.backups}
+              </code>
+            </div>
+          ) : null}
+          <p className="text-[12.5px] leading-relaxed text-ink md:col-span-2">
+            {t('utilities.nativeSqliteDeferredNote')}
+          </p>
         </div>
       </Panel>
 
-      <Dialog open={Boolean(pendingRestoreJson)} onOpenChange={(o) => !o && setPendingRestoreJson(null)}>
+      <Dialog open={Boolean(pendingRestore)} onOpenChange={(o) => !o && setPendingRestore(null)}>
         <DialogContent className="w-[min(480px,95vw)]">
           <DialogHeader>
             <DialogTitle>{t('utilities.restoreBackup')}</DialogTitle>
           </DialogHeader>
           <DialogBody className="space-y-2 text-[13px] text-ink">
             <p>{t('utilities.restoreConfirmWarning')}</p>
-            {pendingRestoreJson ? (
+            {pendingRestore ? (
               <div className="rounded bg-brand-tint px-2.5 py-1.5 font-mono text-[12px] text-ink" dir="ltr">
-                {pendingRestoreJson.label}
+                {pendingRestore.label}
               </div>
             ) : null}
           </DialogBody>
           <DialogFooter>
-            <Button type="button" onClick={() => setPendingRestoreJson(null)}>
+            <Button type="button" onClick={() => setPendingRestore(null)}>
               {t('common.cancel')}
             </Button>
             <Button type="button" variant="danger" disabled={busy} onClick={() => void confirmRestore()}>

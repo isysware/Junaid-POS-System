@@ -83,12 +83,16 @@ describe('B2 Opening Balances, Journal Immutability Trigger, and Financial Recon
     expect(intact?.status).toBe('POSTED');
     expect(intact?.businessDate).toBe('2026-12-01');
 
-    // Legitimate POSTED -> REVERSED transition without mutating financial fields succeeds
-    const reversed = await prisma.journalEntry.update({
-      where: { id: journalId },
-      data: { status: 'REVERSED' },
-    });
-    expect(reversed.status).toBe('REVERSED');
+    // QA hardening: a bare POSTED -> REVERSED flip with no posted compensating entry is rejected;
+    // the controlled reversal path is covered in qaGapClosure.test.ts.
+    await expect(
+      prisma.journalEntry.update({
+        where: { id: journalId },
+        data: { status: 'REVERSED' },
+      }),
+    ).rejects.toThrow();
+    const stillPosted = await prisma.journalEntry.findUnique({ where: { id: journalId } });
+    expect(stillPosted?.status).toBe('POSTED');
   });
 
   it('reconciles combined Opening Balances (Customer, Supplier, Dual Party, Stock 1.125kg, Cash) with Trial Balance, P&L = 0, and Balance Sheet', async () => {

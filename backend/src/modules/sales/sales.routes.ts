@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import { READ_ACCESS } from '../../common/security/readAccess';
+import { forCostViewer } from '../../common/security/sensitiveData';
 import { z } from 'zod';
 import { validateZod } from '../../common/validation/zodValidate';
 import {
@@ -7,7 +9,13 @@ import {
   requireAuth,
 } from '../../middleware/auth';
 import { postSaleReturnSchema, postSaleSchema } from '../../shared';
-import { getSaleById, listSales, postSale, postSaleReturn } from './sales.service';
+import {
+  getLastSoldRates,
+  getSaleById,
+  listSales,
+  postSale,
+  postSaleReturn,
+} from './sales.service';
 
 const listSalesQuerySchema = z.object({
   contactId: z.string().trim().optional(),
@@ -31,19 +39,12 @@ salesRouter.use(requireAuth);
 
 salesRouter.get(
   '/',
-  requireAnyRoutePermission([
-    'cashSale',
-    'creditSale',
-    'saleHistory',
-    'returnItem22',
-    'returnInvoice22',
-    'salesReport24',
-  ]),
+  requireAnyRoutePermission(READ_ACCESS.sales),
   validateZod(listSalesQuerySchema, 'query'),
   async (req, res, next) => {
     try {
       const sales = await listSales(
-        req.query as {
+        req.validatedQuery as {
           contactId?: string;
           saleType?: 'retail' | 'wholesale';
           fromDate?: string;
@@ -52,7 +53,20 @@ salesRouter.get(
           includeOpening?: boolean;
         },
       );
-      res.status(200).json({ sales });
+      res.status(200).json({ sales: forCostViewer(req.auth!, sales) });
+    } catch (error) {
+      next(error);
+    }
+  },
+);
+
+salesRouter.get(
+  '/last-rates',
+  requireAnyRoutePermission(READ_ACCESS.lastSoldRates),
+  async (_req, res, next) => {
+    try {
+      const rates = await getLastSoldRates();
+      res.status(200).json({ rates });
     } catch (error) {
       next(error);
     }
@@ -66,7 +80,7 @@ salesRouter.get(
   async (req, res, next) => {
     try {
       const sale = await getSaleById(String(req.params.id));
-      res.status(200).json({ sale });
+      res.status(200).json({ sale: forCostViewer(req.auth!, sale) });
     } catch (error) {
       next(error);
     }
@@ -85,7 +99,7 @@ salesRouter.post(
       });
       res.status(result.statusCode).json({
         replayed: result.replayed,
-        sale: result.data,
+        sale: forCostViewer(req.auth!, result.data),
       });
     } catch (error) {
       next(error);
@@ -109,7 +123,7 @@ salesRouter.post(
       });
       res.status(result.statusCode).json({
         replayed: result.replayed,
-        returnEvent: result.data,
+        returnEvent: forCostViewer(req.auth!, result.data),
       });
     } catch (error) {
       next(error);

@@ -256,6 +256,30 @@ async function computeCustomerOpenBalancePaisa(
   return docs.reduce((acc, d) => acc + getDocOpenPaisa(d), 0);
 }
 
+/**
+ * Last entered selling rate and unit per product, taken from the most recent
+ * non-returned sale invoice (openings excluded). Used to pre-fill the sale entry grid.
+ */
+export async function getLastSoldRates(): Promise<Record<string, { rate: string; unit: string }>> {
+  const docs = await prisma.tradeDocument.findMany({
+    where: { kind: 'sale', isOpening: false, returned: false },
+    orderBy: [{ businessDate: 'asc' }, { createdAt: 'asc' }],
+    select: {
+      lines: {
+        orderBy: { lineIndex: 'asc' },
+        select: { productId: true, ratePerEnteredUnit: true, entryUnit: true },
+      },
+    },
+  });
+  const rates: Record<string, { rate: string; unit: string }> = {};
+  for (const doc of docs) {
+    for (const line of doc.lines) {
+      rates[line.productId] = { rate: line.ratePerEnteredUnit, unit: line.entryUnit };
+    }
+  }
+  return rates;
+}
+
 export async function listSales(filters?: {
   contactId?: string;
   saleType?: 'retail' | 'wholesale';
@@ -269,7 +293,10 @@ export async function listSales(filters?: {
       kind: 'sale',
       ...(filters?.includeOpening ? {} : { isOpening: false }),
       ...(filters?.contactId ? { contactId: filters.contactId } : {}),
-      ...(filters?.saleType ? { saleType: filters.saleType } : {}),
+      // Stored values are the domain literals 'Retail' / 'Wholesale'.
+      ...(filters?.saleType
+        ? { saleType: filters.saleType === 'retail' ? 'Retail' : 'Wholesale' }
+        : {}),
       ...(filters?.fromDate || filters?.toDate
         ? {
             businessDate: {
@@ -1288,8 +1315,8 @@ export async function postSaleReturn(
             contactId: doc.contactId,
             docId: doc.id,
             journalEntryId: refundJournal.id,
-            kind: 'Refund',
-            allocationKind: 'refund',
+            kind: 'Refund paid',
+            allocationKind: 'document',
             accountCode: refundAccountCode,
             amountPaisa: toDbPaisa(excessPaisa, 'settlement.amountPaisa'),
             actorUserId: actor.userId,

@@ -53,6 +53,7 @@ import {
   userUpsertSchema,
   type AccountWithBalance,
   type AuthSession,
+  type BackupRestoreSource,
   type BootstrapPayload,
   type BulkImportResult,
   type BulkImportRowInput,
@@ -444,6 +445,7 @@ export class MockErpService implements IErpService {
               }
             : null,
           storageBackend: backend,
+          requiresOwnerSetup: false,
         },
       };
     } catch (err) {
@@ -495,6 +497,55 @@ export class MockErpService implements IErpService {
   async logout(): Promise<ServiceResult<void>> {
     writeDemoSession(null);
     return { ok: true, data: undefined };
+  }
+
+  /** Test double only: its fixture owner always exists, so first-run setup is never open. */
+  async setupOwner(): Promise<ServiceResult<void>> {
+    return { ok: false, error: { code: 'CONFLICT', message: 'auth.ownerAlreadyInitialized' } };
+  }
+
+  /** Test double only: exposes its JSON snapshot through the file-based backup contract. */
+  async downloadBackupFile(
+    backupId: string,
+  ): Promise<ServiceResult<{ fileName: string; blob: Blob }>> {
+    const snapshot = await this.getBackupSnapshotText(backupId);
+    if (!snapshot.ok) return snapshot;
+    return {
+      ok: true,
+      data: {
+        fileName: snapshot.data.meta.fileName,
+        blob: new Blob([snapshot.data.jsonText], { type: 'application/json' }),
+      },
+    };
+  }
+
+  /** Test double only: restores from a history entry or an uploaded JSON snapshot. */
+  async restoreBackup(
+    source: BackupRestoreSource,
+    meta: CommandMeta,
+  ): Promise<
+    ServiceResult<{
+      safetyBackup: DemoBackupMeta;
+      restoredSchemaVersion: number;
+      requiresReauth: boolean;
+    }>
+  > {
+    let jsonText: string;
+    if (source.kind === 'history') {
+      const snapshot = await this.getBackupSnapshotText(source.backupId);
+      if (!snapshot.ok) return snapshot;
+      jsonText = snapshot.data.jsonText;
+    } else {
+      jsonText = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('read failed'));
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+        reader.readAsText(source.blob);
+      });
+    }
+    const restored = await this.restoreBackupSnapshot(jsonText, meta);
+    if (!restored.ok) return restored;
+    return { ok: true, data: { ...restored.data, requiresReauth: false } };
   }
 
   async getSettings(): Promise<ServiceResult<WorkspaceSettings>> {
@@ -5395,6 +5446,7 @@ export class MockErpService implements IErpService {
           unitSettings: fresh.unitSettings,
           session: nextSession,
           storageBackend: backend,
+          requiresOwnerSetup: false,
         },
       };
     });

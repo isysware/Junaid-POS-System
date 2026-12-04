@@ -111,10 +111,28 @@ export async function listFifoLayers(filters?: {
 }
 
 export async function getInventorySummary() {
-  const [products, layers] = await Promise.all([
+  const [products, layers, purchaseDocs] = await Promise.all([
     prisma.product.findMany({ orderBy: [{ sku: 'asc' }] }),
     prisma.fifoLayer.findMany(),
+    prisma.tradeDocument.findMany({
+      where: { kind: 'purchase', isOpening: false, returned: false },
+      orderBy: [{ businessDate: 'asc' }, { createdAt: 'asc' }],
+      select: {
+        lines: {
+          orderBy: { lineIndex: 'asc' },
+          select: { productId: true, ratePerEnteredUnit: true },
+        },
+      },
+    }),
   ]);
+
+  // Most recent non-returned purchase line per product (later documents overwrite earlier ones).
+  const lastPurchaseRateByProduct = new Map<string, string>();
+  for (const doc of purchaseDocs) {
+    for (const line of doc.lines) {
+      lastPurchaseRateByProduct.set(line.productId, line.ratePerEnteredUnit);
+    }
+  }
 
   const byProduct = new Map<string, { qty: Decimal; valuePaisa: number }>();
   for (const l of layers) {
@@ -133,6 +151,7 @@ export async function getInventorySummary() {
       unit: p.unit,
       onHandQty: agg.qty.toString(),
       totalValuePaisa: agg.valuePaisa,
+      lastPurchaseRate: lastPurchaseRateByProduct.get(p.id) ?? null,
     };
   });
 }

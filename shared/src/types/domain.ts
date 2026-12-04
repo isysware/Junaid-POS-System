@@ -313,6 +313,8 @@ export type InventoryMovementKind =
   | 'breakage'
   | 'sale'
   | 'sale_return'
+  /** Damaged sales return: recorded for traceability with zero stock change (cost goes to stock loss). */
+  | 'damaged_return'
   | 'adjustment';
 
 export interface InventoryMovement {
@@ -714,7 +716,14 @@ export interface DemoBackupMeta {
   byteSize: number;
   checksum: string;
   schemaVersion: number;
+  /** Absent for the test double; the backend reports failed attempts so they are never shown as usable. */
+  status?: 'SUCCESS' | 'FAILED';
+  errorMessage?: string;
 }
+
+export type BackupRestoreSource =
+  | { kind: 'history'; backupId: string }
+  | { kind: 'file'; fileName: string; blob: Blob };
 
 export interface SupplierPurchaseReferenceEntry {
   docId: string;

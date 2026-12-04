@@ -5,6 +5,8 @@ import { ROUTE_DEFINITIONS, type RouteDefinition } from '@shared/index';
 import { useAppStore } from '@/store/useAppStore';
 import { AppShell } from '@/layouts/AppShell';
 import { LoginPage } from '@/features/auth/LoginPage';
+import { OwnerSetupPage } from '@/features/auth/OwnerSetupPage';
+import { Button } from '@/components/ui/button';
 import { HomePage } from '@/features/home/HomePage';
 import { NotFoundPage } from '@/pages/PendingRoutePage';
 import { ToastBanner } from '@/components/common/ToastBanner';
@@ -119,6 +121,10 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
 
 function PublicOnlyLogin() {
   const session = useAppStore((s) => s.session);
+  const requiresOwnerSetup = useAppStore((s) => s.requiresOwnerSetup);
+  if (requiresOwnerSetup) {
+    return <OwnerSetupPage />;
+  }
   if (session) {
     return <Navigate to="/" replace />;
   }
@@ -164,9 +170,9 @@ function renderRouteElement(def: RouteDefinition): React.ReactNode {
     case 'purchaseHistory':
       return <PurchaseHistoryPage />;
     case 'cashSale':
-      return <SaleEntryPage mode="cash" />;
+      return <SaleEntryPage key="sale-cash" mode="cash" />;
     case 'creditSale':
-      return <SaleEntryPage mode="credit" />;
+      return <SaleEntryPage key="sale-credit" mode="credit" />;
     case 'returnItem22':
       return <SaleReturnPage mode="item" />;
     case 'returnInvoice22':
@@ -296,6 +302,8 @@ export function App() {
   const { t } = useTranslation();
   const initialized = useAppStore((s) => s.initialized);
   const bootstrap = useAppStore((s) => s.bootstrap);
+  const bootstrapError = useAppStore((s) => s.bootstrapError);
+  const [retrying, setRetrying] = React.useState(false);
 
   React.useEffect(() => {
     void bootstrap();
@@ -306,6 +314,34 @@ export function App() {
       <div className="grid min-h-screen place-items-center bg-canvas p-6 text-center">
         <div className="rounded-[8px] border border-line bg-surface px-6 py-5 text-[13px] text-muted shadow-sm">
           {t('common.loading')}
+        </div>
+      </div>
+    );
+  }
+
+  if (bootstrapError) {
+    // The backend is the only data source. When it is unreachable nothing else is rendered.
+    return (
+      <div className="grid min-h-screen place-items-center bg-canvas p-6">
+        <div
+          role="alert"
+          className="w-full max-w-[460px] rounded-[10px] border border-line bg-surface p-6 text-center shadow-sm"
+        >
+          <h1 className="text-[18px] font-semibold text-ink">{t('api.unavailableTitle')}</h1>
+          <p className="mt-2 text-[13px] leading-relaxed text-muted">{t('api.unavailableBody')}</p>
+          <p className="mt-2 text-[12.5px] font-medium text-danger">{t(bootstrapError)}</p>
+          <Button
+            type="button"
+            variant="primary"
+            className="mt-4"
+            disabled={retrying}
+            onClick={() => {
+              setRetrying(true);
+              void bootstrap().finally(() => setRetrying(false));
+            }}
+          >
+            {t('api.retry')}
+          </Button>
         </div>
       </div>
     );

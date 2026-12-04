@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { forbiddenError } from '../../common/errors/AppError';
+import { READ_ACCESS } from '../../common/security/readAccess';
+import { forCostViewer } from '../../common/security/sensitiveData';
 import { validateZod } from '../../common/validation/zodValidate';
 import { prisma } from '../../lib/prisma';
 import {
@@ -96,12 +98,13 @@ reportsRouter.use(requireAuth);
 
 reportsRouter.get(
   '/dashboard',
+  requireAnyRoutePermission(READ_ACCESS.dashboard),
   validateZod(dateRangeQuerySchema, 'query'),
   async (req, res, next) => {
     try {
       const overview = await getDashboardOverview(
         req.auth!,
-        req.query as { fromDate?: string; toDate?: string },
+        req.validatedQuery as { fromDate?: string; toDate?: string },
       );
       res.status(200).json(overview);
     } catch (error) {
@@ -116,7 +119,7 @@ reportsRouter.get(
   validateZod(dateRangeQuerySchema, 'query'),
   async (req, res, next) => {
     try {
-      const { fromDate, toDate } = req.query as { fromDate?: string; toDate?: string };
+      const { fromDate, toDate } = req.validatedQuery as { fromDate?: string; toDate?: string };
       const report = await getTrialBalanceReport(fromDate, toDate);
       res.status(200).json(report);
     } catch (error) {
@@ -131,7 +134,7 @@ reportsRouter.get(
   validateZod(dateRangeQuerySchema, 'query'),
   async (req, res, next) => {
     try {
-      const { fromDate, toDate } = req.query as { fromDate?: string; toDate?: string };
+      const { fromDate, toDate } = req.validatedQuery as { fromDate?: string; toDate?: string };
       const report = await getProfitAndLossReport(fromDate, toDate);
       res.status(200).json(report);
     } catch (error) {
@@ -146,7 +149,7 @@ reportsRouter.get(
   validateZod(dateRangeQuerySchema, 'query'),
   async (req, res, next) => {
     try {
-      const { fromDate, toDate } = req.query as { fromDate?: string; toDate?: string };
+      const { fromDate, toDate } = req.validatedQuery as { fromDate?: string; toDate?: string };
       const report = await getBalanceSheetReport(fromDate, toDate);
       res.status(200).json(report);
     } catch (error) {
@@ -162,7 +165,7 @@ reportsRouter.get(
   async (req, res, next) => {
     try {
       const report = await getAccountLedgerReport(
-        req.query as { accountCode: string; fromDate?: string; toDate?: string },
+        req.validatedQuery as { accountCode: string; fromDate?: string; toDate?: string },
       );
       res.status(200).json(report);
     } catch (error) {
@@ -178,7 +181,7 @@ reportsRouter.get(
   async (req, res, next) => {
     try {
       const report = await getAccountLedgerReport(
-        req.query as { accountCode: string; fromDate?: string; toDate?: string },
+        req.validatedQuery as { accountCode: string; fromDate?: string; toDate?: string },
       );
       res.status(200).json(report);
     } catch (error) {
@@ -194,7 +197,7 @@ reportsRouter.get(
   async (req, res, next) => {
     try {
       const report = await getDailyTransactionsReport(
-        req.query as {
+        req.validatedQuery as {
           fromDate?: string;
           toDate?: string;
           entryType?: string;
@@ -215,7 +218,7 @@ reportsRouter.get(
   validateZod(contactLedgerQuerySchema, 'query'),
   async (req, res, next) => {
     try {
-      const { contactId, roleScope, fromDate, toDate } = req.query as z.infer<
+      const { contactId, roleScope, fromDate, toDate } = req.validatedQuery as z.infer<
         typeof contactLedgerQuerySchema
       >;
       const requiredRoute: RouteId =
@@ -259,7 +262,7 @@ reportsRouter.get(
   async (req, res, next) => {
     try {
       const report = await getContactBalancesSummaryReport(
-        req.query as z.infer<typeof contactBalancesQuerySchema>,
+        req.validatedQuery as z.infer<typeof contactBalancesQuerySchema>,
       );
       res.status(200).json(report);
     } catch (error) {
@@ -275,7 +278,7 @@ reportsRouter.get(
   async (req, res, next) => {
     try {
       const report = await getEmployeeLedgerReport(
-        req.query as { employeeId?: string; fromDate?: string; toDate?: string },
+        req.validatedQuery as { employeeId?: string; fromDate?: string; toDate?: string },
       );
       res.status(200).json(report);
     } catch (error) {
@@ -291,7 +294,7 @@ reportsRouter.get(
   async (req, res, next) => {
     try {
       const report = await getStockReport(
-        req.query as { asOfDate?: string; category?: string; search?: string },
+        req.validatedQuery as { asOfDate?: string; category?: string; search?: string },
       );
       res.status(200).json(report);
     } catch (error) {
@@ -307,7 +310,7 @@ reportsRouter.get(
   async (req, res, next) => {
     try {
       const report = await getProductLedgerReport(
-        req.query as { productId: string; fromDate?: string; toDate?: string },
+        req.validatedQuery as { productId: string; fromDate?: string; toDate?: string },
       );
       res.status(200).json(report);
     } catch (error) {
@@ -323,9 +326,9 @@ reportsRouter.get(
   async (req, res, next) => {
     try {
       const report = await getSalesSummaryReport(
-        req.query as z.infer<typeof salesSummaryQuerySchema>,
+        req.validatedQuery as z.infer<typeof salesSummaryQuerySchema>,
       );
-      res.status(200).json(report);
+      res.status(200).json(forCostViewer(req.auth!, report));
     } catch (error) {
       next(error);
     }
@@ -339,7 +342,7 @@ reportsRouter.get(
   async (req, res, next) => {
     try {
       const report = await getPurchaseSummaryReport(
-        req.query as z.infer<typeof purchaseSummaryQuerySchema>,
+        req.validatedQuery as z.infer<typeof purchaseSummaryQuerySchema>,
       );
       res.status(200).json(report);
     } catch (error) {
@@ -355,7 +358,7 @@ reportsRouter.get(
   async (req, res, next) => {
     try {
       const report = await getRecoveryReport(
-        req.query as { fromDate?: string; toDate?: string; contactId?: string },
+        req.validatedQuery as { fromDate?: string; toDate?: string; contactId?: string },
       );
       res.status(200).json(report);
     } catch (error) {
@@ -371,7 +374,7 @@ reportsRouter.get(
   async (req, res, next) => {
     try {
       const report = await getExpensesDetailReport(
-        req.query as { fromDate?: string; toDate?: string; accountCode?: string },
+        req.validatedQuery as { fromDate?: string; toDate?: string; accountCode?: string },
       );
       res.status(200).json(report);
     } catch (error) {

@@ -1,6 +1,7 @@
 import type {
   AccountWithBalance,
   AuthSession,
+  BackupRestoreSource,
   BulkImportResult,
   BulkImportRowInput,
   ChartAccount,
@@ -36,6 +37,7 @@ import type {
   CompanyProfileInput,
   LanguageSettingsInput,
   LoginInput,
+  OwnerSetupInput,
 } from '../schemas/foundation';
 import type {
   ContactUpsertInput,
@@ -72,7 +74,10 @@ export interface BootstrapPayload {
   settings: WorkspaceSettings;
   unitSettings: UnitSettings;
   session: AuthSession | null;
-  storageBackend: 'indexeddb' | 'memory-fallback';
+  /** 'sqlite' = the local backend database; the other values exist only for the isolated test double. */
+  storageBackend: 'sqlite' | 'indexeddb' | 'memory-fallback';
+  /** True on a brand new installation until the protected Owner account has been created. */
+  requiresOwnerSetup: boolean;
 }
 
 export type ContactUpsertOutcome =
@@ -80,11 +85,13 @@ export type ContactUpsertOutcome =
   | { status: 'needs_dual_role_confirmation'; existingContact: Contact };
 
 /**
- * Canonical ERP service contract shared between the React renderer,
- * the Phase F0–F7 local mock adapter, and the future Phase E1 Electron IPC bridge.
+ * Canonical ERP service contract between the React renderer and the local backend
+ * (HTTP adapter over the loopback API). The in-memory test double implements the same contract.
  */
 export interface IErpService {
   getBootstrapState(): Promise<ServiceResult<BootstrapPayload>>;
+  /** One-time creation of the protected Owner on a new installation. Rejected once an owner exists. */
+  setupOwner(input: OwnerSetupInput, meta?: CommandMeta): Promise<ServiceResult<void>>;
   login(input: LoginInput, meta?: CommandMeta): Promise<ServiceResult<AuthSession>>;
   logout(meta?: CommandMeta): Promise<ServiceResult<void>>;
   getSettings(): Promise<ServiceResult<WorkspaceSettings>>;
@@ -269,21 +276,33 @@ export interface IErpService {
   createBackupSnapshot(
     type: DemoBackupType,
     meta?: CommandMeta,
-  ): Promise<ServiceResult<{ meta: DemoBackupMeta; jsonText: string }>>;
-  getBackupSnapshotText(
+  ): Promise<ServiceResult<{ meta: DemoBackupMeta | null }>>;
+  /** Verified backup file content for saving to a user-chosen location. */
+  downloadBackupFile(
     backupId: string,
-  ): Promise<ServiceResult<{ meta: DemoBackupMeta; jsonText: string }>>;
+  ): Promise<ServiceResult<{ fileName: string; blob: Blob }>>;
   getBackupPreferences(): Promise<
-    ServiceResult<{ autoBackupEnabled: boolean; lastSavedAt: string }>
+    ServiceResult<{
+      autoBackupEnabled: boolean;
+      lastSavedAt: string;
+      /** Real local storage locations, reported by the backend to the owner. */
+      databasePath?: string;
+      backupDirectory?: string;
+    }>
   >;
   setAutoBackupEnabled(
     enabled: boolean,
   ): Promise<ServiceResult<{ autoBackupEnabled: boolean }>>;
-  restoreBackupSnapshot(
-    jsonText: string,
+  restoreBackup(
+    source: BackupRestoreSource,
     meta: CommandMeta,
   ): Promise<
-    ServiceResult<{ safetyBackup: DemoBackupMeta; restoredSchemaVersion: number }>
+    ServiceResult<{
+      safetyBackup: DemoBackupMeta;
+      restoredSchemaVersion: number;
+      /** All sessions are revoked by a successful restore; the user must sign in again. */
+      requiresReauth: boolean;
+    }>
   >;
   resetDemoWorkspace(
     input: ResetDemoInput,

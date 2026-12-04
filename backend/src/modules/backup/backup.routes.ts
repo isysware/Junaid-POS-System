@@ -1,6 +1,7 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
 import { z } from 'zod';
 import { validateZod } from '../../common/validation/zodValidate';
+import { env } from '../../config/env';
 import {
   extractRequestId,
   requireAuth,
@@ -9,6 +10,7 @@ import {
 } from '../../middleware/auth';
 import {
   createBackupSnapshot,
+  ensureDailyAutomaticBackup,
   getBackupDownloadFile,
   getBackupPreferences,
   listBackupHistory,
@@ -37,6 +39,10 @@ const restoreExecuteSchema = restoreValidateSchema.extend({
 });
 
 export const backupRouter = Router();
+
+// A restore candidate is the whole SQLite file (base64) and legitimately exceeds the normal 1 MB body
+// limit. It is parsed here, after authentication and the Owner check, never for anonymous callers.
+const restoreBodyParser = express.json({ limit: '512mb' });
 
 backupRouter.get('/history', requireAuth, requireRoutePermission('backup'), async (_req, res, next) => {
   try {
@@ -81,6 +87,15 @@ backupRouter.post(
   validateZod(createBackupSchema),
   async (req, res, next) => {
     try {
+      if (req.body.type === 'Automatic') {
+        const result = await ensureDailyAutomaticBackup({
+          actor: req.auth!,
+          ipAddress: req.ip ?? null,
+          requestId: extractRequestId(req),
+        });
+        res.status(result.created ? 201 : 200).json(result);
+        return;
+      }
       const meta = await createBackupSnapshot({
         backupType: req.body.type,
         actor: req.auth!,
@@ -110,6 +125,7 @@ backupRouter.post(
   '/restore/validate',
   requireAuth,
   requireProtectedOwner,
+  restoreBodyParser,
   validateZod(restoreValidateSchema),
   async (req, res, next) => {
     try {
@@ -128,13 +144,20 @@ backupRouter.post(
   '/restore',
   requireAuth,
   requireProtectedOwner,
+  restoreBodyParser,
   validateZod(restoreExecuteSchema),
   async (req, res, next) => {
     try {
-      const result = await restoreFromBackup(req.body, req.auth!, {
-        ipAddress: req.ip ?? null,
-        requestId: extractRequestId(req),
-      });
+      // The failure-injection hook exists only for the isolated automated suite.
+      const { simulateFailureStage, ...restoreInput } = req.body as z.infer<typeof restoreExecuteSchema>;
+      const result = await restoreFromBackup(
+        env.NODE_ENV === 'test' ? { ...restoreInput, simulateFailureStage } : restoreInput,
+        req.auth!,
+        {
+          ipAddress: req.ip ?? null,
+          requestId: extractRequestId(req),
+        },
+      );
       res.status(200).json(result);
     } catch (err) {
       next(err);

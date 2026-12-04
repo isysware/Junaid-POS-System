@@ -1,8 +1,15 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup, configure } from '@testing-library/react';
-import { afterEach } from 'vitest';
+import { afterEach, vi } from 'vitest';
 import { clearMemoryDemoFallback } from '@/mocks/demoDb';
 import '@/lib/i18n';
+
+// Component tests run against the isolated in-memory test double. The production
+// `@/services/erpService` module only ever constructs the HTTP adapter for the local backend.
+vi.mock('@/services/erpService', async () => {
+  const { MockErpService } = await import('@/mocks/mockErpService');
+  return { erpService: new MockErpService() };
+});
 
 function createMemoryStorage(): Storage {
   const store = new Map<string, string>();

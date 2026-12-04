@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { READ_ACCESS } from '../../common/security/readAccess';
 import { z } from 'zod';
 import { validateZod } from '../../common/validation/zodValidate';
 import {
@@ -44,26 +45,12 @@ vouchersRouter.use(requireAuth);
 
 vouchersRouter.get(
   '/',
-  requireAnyRoutePermission([
-    'jv24',
-    'cpv24',
-    'crv24',
-    'bpv24',
-    'brv24',
-    'gl',
-    'cashbook',
-    'daily24',
-    'tb',
-    'bs',
-    'profit',
-    'bankAccounts24',
-    'otherIncome',
-  ]),
+  requireAnyRoutePermission(READ_ACCESS.journals),
   validateZod(listVouchersQuerySchema, 'query'),
   async (req, res, next) => {
     try {
       const journals = await listJournalEntries(
-        req.query as {
+        req.validatedQuery as {
           fromDate?: string;
           toDate?: string;
           entryType?: string;

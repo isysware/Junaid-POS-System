@@ -6,6 +6,7 @@ import pinoHttp from 'pino-http';
 import swaggerJsdoc from 'swagger-jsdoc';
 import swaggerUi from 'swagger-ui-express';
 import { env } from './config/env';
+import { consistentReadForGet } from './middleware/consistentRead';
 import { logger } from './lib/logger';
 import { errorHandler } from './middleware/errorHandler';
 import { notFound } from './middleware/notFound';
@@ -79,12 +80,25 @@ export function createApp(options: CreateAppOptions = {}): Express {
         }
         callback(new Error('Not allowed by CORS'));
       },
+      exposedHeaders: ['Content-Disposition', 'X-Backup-Checksum-Sha256'],
     }),
   );
-  application.use(express.json({ limit: '1mb' }));
+  // Restore uploads carry a whole SQLite file. Their (large) body is parsed inside the backup router,
+  // only after the caller is authenticated as the protected Owner; nothing else may exceed 1 MB.
+  const defaultJsonParser = express.json({ limit: '1mb' });
+  application.use((req, res, next) => {
+    if (req.method === 'POST' && /^\/api\/backups\/restore(\/validate)?\/?$/.test(req.path)) {
+      next();
+      return;
+    }
+    defaultJsonParser(req, res, next);
+  });
   application.use(pinoHttp({ logger }));
 
-  application.use('/docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+  // Interactive API documentation is a development aid; it is not served by the production build.
+  if (env.NODE_ENV !== 'production') {
+    application.use('/docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+  }
   application.use('/', rootRouter);
   application.use('/api/health', healthRouter);
   application.use('/health', healthRouter);
@@ -99,17 +113,17 @@ export function createApp(options: CreateAppOptions = {}): Express {
   application.use('/api/users', usersRouter);
   application.use('/api/permissions', permissionsRouter);
   application.use('/api/audit', auditRouter);
-  application.use('/api/contacts', contactsRouter);
-  application.use('/api/employees', employeesRouter);
+  application.use('/api/contacts', consistentReadForGet, contactsRouter);
+  application.use('/api/employees', consistentReadForGet, employeesRouter);
   application.use('/api/units', unitsRouter);
-  application.use('/api/products', productsRouter);
-  application.use('/api/accounts', accountsRouter);
+  application.use('/api/products', consistentReadForGet, productsRouter);
+  application.use('/api/accounts', consistentReadForGet, accountsRouter);
   application.use('/api/opening-balances', openingBalancesRouter);
-  application.use('/api/inventory', inventoryRouter);
-  application.use('/api/purchases', purchasesRouter);
-  application.use('/api/sales', salesRouter);
-  application.use('/api/payments', paymentsRouter);
-  application.use('/api/vouchers', vouchersRouter);
+  application.use('/api/inventory', consistentReadForGet, inventoryRouter);
+  application.use('/api/purchases', consistentReadForGet, purchasesRouter);
+  application.use('/api/sales', consistentReadForGet, salesRouter);
+  application.use('/api/payments', consistentReadForGet, paymentsRouter);
+  application.use('/api/vouchers', consistentReadForGet, vouchersRouter);
   application.use('/api/reports', reportsRouter);
   application.use('/api/day-end', dayEndRouter);
   application.use('/api/backups', backupRouter);

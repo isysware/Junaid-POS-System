@@ -111,7 +111,7 @@ function toBackupMetaDto(row: {
   errorMessage: string | null;
   restoredAt: Date | null;
   createdAt: Date;
-}): DemoBackupMeta & { status: string; errorMessage?: string; restoredAt?: string } {
+}): DemoBackupMeta & { status: 'SUCCESS' | 'FAILED'; restoredAt?: string } {
   return {
     id: row.id,
     at: row.createdAt.toISOString(),
@@ -121,7 +121,7 @@ function toBackupMetaDto(row: {
     byteSize: Number(row.byteSize),
     checksum: row.checksumSha256,
     schemaVersion: row.schemaVersion,
-    status: row.status,
+    status: row.status === 'FAILED' ? 'FAILED' : 'SUCCESS',
     ...(row.errorMessage ? { errorMessage: row.errorMessage } : {}),
     ...(row.restoredAt ? { restoredAt: row.restoredAt.toISOString() } : {}),
   };
@@ -389,6 +389,8 @@ export async function getBackupDownloadFile(backupId: string): Promise<{
 export async function getBackupPreferences(): Promise<{
   autoBackupEnabled: boolean;
   lastSavedAt: string;
+  databasePath: string;
+  backupDirectory: string;
 }> {
   await ensureSystemInitialized(prisma);
   const [pref, lastRow] = await Promise.all([
@@ -401,6 +403,9 @@ export async function getBackupPreferences(): Promise<{
   return {
     autoBackupEnabled: pref ? pref.value === 'true' : true,
     lastSavedAt: lastRow ? lastRow.createdAt.toISOString() : '',
+    // Shown on the owner-only Data Backup page so the owner knows where the data physically lives.
+    databasePath: getActiveSqliteDbPath(),
+    backupDirectory: resolveBackupDir(),
   };
 }
 
@@ -554,6 +559,11 @@ export async function restoreFromBackup(
         throw new Error('Simulated activation failure');
       }
 
+      // The backup history is stored inside the database being replaced. Remember it so that backups
+      // taken after the restored one (above all the safety backup just created) stay listed and
+      // restorable afterwards.
+      const historyBeforeRestore = await prisma.backupHistory.findMany();
+
       await swapDatabaseFileSafely(candidatePath, liveDbPath);
 
       if (input.simulateFailureStage === 'post_validation') {
@@ -590,6 +600,26 @@ export async function restoreFromBackup(
       await prisma.user.updateMany({
         data: { tokenVersion: { increment: 1 } },
       });
+
+      // 5b. Carry forward backup-history rows the restored database does not know about.
+      const [knownHistory, knownUsers] = await Promise.all([
+        prisma.backupHistory.findMany({ select: { id: true } }),
+        prisma.user.findMany({ select: { id: true } }),
+      ]);
+      const knownHistoryIds = new Set(knownHistory.map((row) => row.id));
+      const knownUserIds = new Set(knownUsers.map((row) => row.id));
+      for (const row of historyBeforeRestore) {
+        if (knownHistoryIds.has(row.id)) continue;
+        await prisma.backupHistory.create({
+          data: {
+            ...row,
+            createdByUserId:
+              row.createdByUserId && knownUserIds.has(row.createdByUserId)
+                ? row.createdByUserId
+                : null,
+          },
+        });
+      }
 
       // 6. Record auditable post-restore evidence in restored DB (only if actor exists in restored DB, else null actorUserId)
       const restoredActor = await prisma.user.findUnique({ where: { id: actor.userId } });
@@ -646,4 +676,43 @@ export async function restoreFromBackup(
       fs.rmSync(candidatePath, { force: true });
     }
   }
+}
+
+/**
+ * Automatic backups are taken at most once per open business date and only while the
+ * owner-controlled auto-backup preference is enabled. Repeated triggers (login, reload)
+ * return the existing snapshot instead of writing another database copy to disk.
+ */
+export async function ensureDailyAutomaticBackup(options: {
+  actor: AuthenticatedActor;
+  ipAddress?: string | null;
+  requestId?: string | null;
+}): Promise<{
+  created: boolean;
+  skippedReason?: 'disabled' | 'already_saved_for_business_date';
+  meta: (DemoBackupMeta & { status: string }) | null;
+}> {
+  const prefs = await getBackupPreferences();
+  if (!prefs.autoBackupEnabled) {
+    return { created: false, skippedReason: 'disabled', meta: null };
+  }
+  const ws = await prisma.workspaceConfig.findUniqueOrThrow({ where: { id: 'ws_default' } });
+  const existing = await prisma.backupHistory.findFirst({
+    where: { backupType: 'Automatic', status: 'SUCCESS', businessDate: ws.businessDate },
+    orderBy: [{ createdAt: 'desc' }],
+  });
+  if (existing) {
+    return {
+      created: false,
+      skippedReason: 'already_saved_for_business_date',
+      meta: toBackupMetaDto(existing),
+    };
+  }
+  const meta = await createBackupSnapshot({
+    backupType: 'Automatic',
+    actor: options.actor,
+    ipAddress: options.ipAddress ?? null,
+    requestId: options.requestId ?? null,
+  });
+  return { created: true, meta };
 }

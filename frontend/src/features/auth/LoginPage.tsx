@@ -16,18 +16,15 @@ export function LoginPage() {
   const login = useAppStore((s) => s.login);
   const [showPassword, setShowPassword] = React.useState(false);
   const [authError, setAuthError] = React.useState('');
-  const metaEnv = (import.meta as { env?: { DEV?: boolean; MODE?: string } }).env;
-  const allowTempDevHint = Boolean(metaEnv?.DEV || metaEnv?.MODE === 'test');
 
   const {
     register,
     handleSubmit,
-    setValue,
     formState: { errors, isSubmitting },
   } = useForm<LoginInput>({
     resolver: zodResolver(loginSchema),
     defaultValues: {
-      username: allowTempDevHint ? 'owner' : '',
+      username: '',
       password: '',
     },
   });
@@ -40,12 +37,6 @@ export function LoginPage() {
       return;
     }
     navigate('/', { replace: true });
-  };
-
-  const fillDemoUser = (username: string) => {
-    setValue('username', username, { shouldValidate: true });
-    setValue('password', 'demo123', { shouldValidate: true });
-    setAuthError('');
   };
 
   return (
@@ -129,23 +120,6 @@ export function LoginPage() {
               {isSubmitting ? t('login.signingIn') : t('login.logIn')}
             </Button>
 
-                {allowTempDevHint ? (
-                  <div className="mt-1 rounded-[7px] border border-line bg-canvas p-3 text-[12px] leading-relaxed text-muted">
-                    <div className="font-medium text-ink">{t('login.demoHintTitle')}</div>
-                    <div className="mt-1 flex flex-col gap-1">
-                      <button
-                        type="button"
-                        onClick={() => fillDemoUser('owner')}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded px-1.5 py-0.5 text-start hover:bg-brand-soft"
-                      >
-                        <b dir="ltr" className="font-sans text-[#892426]">
-                          {t('login.demoOwnerCredentials')}
-                        </b>
-                        <span>{t('login.demoOwnerDesc')}</span>
-                      </button>
-                    </div>
-                  </div>
-          ) : null}
           </form>
         </div>
       </main>

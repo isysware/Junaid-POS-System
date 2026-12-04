@@ -2,7 +2,6 @@ import { Router } from 'express';
 import { validateZod } from '../../common/validation/zodValidate';
 import {
   extractRequestId,
-  requireAnyRoutePermission,
   requireAuth,
   requireRoutePermission,
 } from '../../middleware/auth';
@@ -15,7 +14,6 @@ unitsRouter.use(requireAuth);
 
 unitsRouter.get(
   '/',
-  requireAnyRoutePermission(['units', 'products', 'openStock']),
   async (_req, res, next) => {
     try {
       const settings = await getUnitSettings();

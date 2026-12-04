@@ -186,5 +186,6 @@ describe('SQLite integrity, transactions, idempotency, migrations, and isolation
     } finally {
       fs.rmSync(freshDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
     }
-  });
+    // Spawns the Prisma CLI for a real `migrate deploy`; allow for slower disks than the 5s default.
+  }, 60000);
 });

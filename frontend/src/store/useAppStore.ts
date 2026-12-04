@@ -5,14 +5,16 @@ import type {
   LanguageSettingsInput,
   LoginInput,
   NavGroupId,
+  OwnerSetupInput,
   UnitSettings,
   UnitSettingsInput,
   WorkspaceSettings,
 } from '@shared/index';
 import { erpService } from '@/services/erpService';
-import { applyDocumentLanguage } from '@/lib/i18n';
+import i18n, { applyDocumentLanguage } from '@/lib/i18n';
 import { checkLocalFontAvailability, type FontAvailabilityReport } from '@/lib/fonts';
 import { createRequestId } from '@/lib/utils';
+import { onSessionExpired } from '@/services/apiClient';
 
 export interface ToastMessage {
   id: string;
@@ -23,7 +25,10 @@ export interface ToastMessage {
 interface AppState {
   initialized: boolean;
   initializing: boolean;
-  storageBackend: 'indexeddb' | 'memory-fallback';
+  storageBackend: 'sqlite' | 'indexeddb' | 'memory-fallback';
+  /** Set when the local backend could not be reached or failed to start; the app shows a blocking notice. */
+  bootstrapError: string | null;
+  requiresOwnerSetup: boolean;
   settings: WorkspaceSettings | null;
   unitSettings: UnitSettings | null;
   session: AuthSession | null;
@@ -35,7 +40,12 @@ interface AppState {
   toast: ToastMessage | null;
   bootstrap: () => Promise<void>;
   refreshFonts: () => Promise<void>;
+  setupOwner: (
+    input: OwnerSetupInput,
+  ) => Promise<{ ok: true } | { ok: false; message: string; fieldErrors?: Record<string, string> }>;
   login: (input: LoginInput) => Promise<{ ok: true } | { ok: false; message: string }>;
+  /** Drops the local session after the backend revoked or expired it. */
+  endSession: (messageKey?: string) => void;
   logout: () => Promise<void>;
   saveLanguageSettings: (
     input: LanguageSettingsInput,
@@ -61,7 +71,9 @@ let toastTimer: ReturnType<typeof setTimeout> | null = null;
 export const useAppStore = create<AppState>((set, get) => ({
   initialized: false,
   initializing: false,
-  storageBackend: 'indexeddb',
+  storageBackend: 'sqlite',
+  bootstrapError: null,
+  requiresOwnerSetup: false,
   settings: null,
   unitSettings: null,
   session: null,
@@ -85,14 +97,18 @@ export const useAppStore = create<AppState>((set, get) => ({
         unitSettings: result.data.unitSettings,
         session: result.data.session,
         storageBackend: result.data.storageBackend,
+        requiresOwnerSetup: result.data.requiresOwnerSetup,
+        bootstrapError: null,
         hasUnsavedDraft: false,
       });
-      if (result.data.session?.isProtectedOwner) {
-        void erpService.createBackupSnapshot('Automatic');
-      }
     } else {
-      set({ initialized: true, initializing: false });
-      get().showToast(result.error.message, 'error');
+      // No fallback data source exists: surface the failure instead of rendering an empty workspace.
+      set({
+        initialized: true,
+        initializing: false,
+        session: null,
+        bootstrapError: result.error.message,
+      });
     }
     const fontReport = await checkLocalFontAvailability();
     set({ fontReport });
@@ -103,16 +119,46 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ fontReport });
   },
 
+  setupOwner: async (input) => {
+    const result = await erpService.setupOwner(input, { requestId: createRequestId() });
+    if (!result.ok) {
+      return {
+        ok: false,
+        message: result.error.message,
+        fieldErrors: result.error.fieldErrors,
+      };
+    }
+    set({ requiresOwnerSetup: false });
+    return { ok: true };
+  },
+
   login: async (input) => {
     const result = await erpService.login(input, { requestId: createRequestId() });
     if (!result.ok) {
       return { ok: false, message: result.error.message };
     }
+    // Settings and unit configuration are read again now that the session can see them.
+    const refreshed = await erpService.getBootstrapState();
+    if (refreshed.ok) {
+      applyDocumentLanguage(refreshed.data.settings.language);
+      set({
+        settings: refreshed.data.settings,
+        unitSettings: refreshed.data.unitSettings,
+        requiresOwnerSetup: refreshed.data.requiresOwnerSetup,
+      });
+    }
     set({ session: result.data, mobileNavOpen: false, hasUnsavedDraft: false });
     if (result.data.isProtectedOwner) {
+      // The backend keeps at most one automatic backup per business date and honours the preference.
       void erpService.createBackupSnapshot('Automatic');
     }
     return { ok: true };
+  },
+
+  endSession: (messageKey) => {
+    if (!get().session) return;
+    set({ session: null, mobileNavOpen: false, expandedGroup: null, hasUnsavedDraft: false });
+    get().showToast(i18n.t(messageKey ?? 'auth.sessionExpired'), 'error');
   },
 
   logout: async () => {
@@ -180,3 +226,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ toast: null });
   },
 }));
+
+// The backend is the authority on session validity: when it rejects the token the UI signs out.
+onSessionExpired((messageKey) => {
+  useAppStore.getState().endSession(messageKey);
+});

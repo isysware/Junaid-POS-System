@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { READ_ACCESS } from '../../common/security/readAccess';
 import { z } from 'zod';
 import { validateZod } from '../../common/validation/zodValidate';
 import {
@@ -38,7 +39,7 @@ employeesRouter.use(requireAuth);
 
 employeesRouter.get(
   '/',
-  requireAnyRoutePermission(['employees', 'staffPay', 'employeeLedger24', 'users']),
+  requireAnyRoutePermission(READ_ACCESS.employees),
   validateZod(listEmployeesQuerySchema, 'query'),
   async (req, res, next) => {
     try {

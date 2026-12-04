@@ -204,7 +204,7 @@ describe('B3 Targeted Final Acceptance Verification (RBAC, Refund Mode, Idempote
     expect(ret.body.returnEvent.refundPaisa).toBe(30000);
 
     const refundSettlement = await prisma.settlementRecord.findFirst({
-      where: { kind: 'Refund', docId: pur.body.purchase.id },
+      where: { kind: 'Refund received', docId: pur.body.purchase.id },
     });
     expect(refundSettlement?.amountPaisa).toBe(30000n);
 

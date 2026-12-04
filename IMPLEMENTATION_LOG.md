@@ -550,3 +550,38 @@
 - Added `backend/tests/b7DayEndBackupRestore.test.ts` and `backend/tests/b7JournalAndSnapshotGates.test.ts`: **27 / 27 backend suites (75 / 75 tests)** passed, `typecheck`/`lint`/`build`/`prisma validate`/`prisma migrate status` (`0`), `PRAGMA integrity_check = ok`, `14` triggers, zero mock business data, and compiled server `SMOKE_HEALTH=200 SMOKE_BOOTSTRAP=200`. **B7 COMPLETED AND VERIFIED**.
 - Documented in [B7_UTILITIES_DAY_END_BACKUP_QA_REPORT.md](file:///e:/Projects/Crockery%20Store/B7_UTILITIES_DAY_END_BACKUP_QA_REPORT.md).
 - **Next Batch (Awaiting Owner Authorization):** **Prompt 09 — I1: Frontend-Backend Integration & Complete Runtime Mock Service Removal**.
+
+---
+
+## Batch I1 — Frontend-Backend Integration & Runtime Mock Service Removal (2026-12-03)
+- Workspace on this PC is `D:\hammad\Junaid-POS-System`. No developer database existed here; `backend/prisma/erp.db` was created empty with `prisma migrate deploy` and a verified copy kept at `backend/prisma/backups/pre-I1-2026-12-03-erp.db` (taken partway through the batch; database empty and byte-identical before and after testing).
+- Frontend now talks only to the local backend: new `frontend/src/services/apiClient.ts` and `httpErpService.ts`; `erpService.ts` constructs only the HTTP adapter (no mock, no fallback). The IndexedDB mock remains solely as a vitest test double via `vi.mock` in `frontend/src/tests/setup.ts`.
+- Added first-run Owner setup screen, backend-unavailable screen with Retry, session-expiry handling; removed demo credentials hint and defaults; reworked Data Backup page for real SQLite backup files (download, restore from history or file, forced re-login, real data path shown); Reset Test Data hides destructive actions on the real database; EN/UR texts added and demo wording corrected.
+- Shared contract: `requiresOwnerSetup`, `setupOwner`, `downloadBackupFile`, `restoreBackup`, `ownerSetupSchema`, backup storage paths.
+- Backend fixes from the contract audit: page-aligned read permissions (`common/security/readAccess.ts`), `req.validatedQuery` for query flags, `GET /api/sales/last-rates`, `lastPurchaseRate` in inventory summary, refund settlement kinds, one automatic backup per business date, backup history preserved across restore, restore-only large body limit, CORS exposed headers. No migration added or edited.
+- UI defects fixed: sale price type carried over between Credit Sale and Paid Sale; denied screens mounted briefly before redirect.
+- Tests added: `backend/tests/i1IntegrationContract.test.ts`, `frontend/src/tests/httpErpService.test.ts`, `frontend/src/tests/exportSafety.test.ts`, `frontend/src/integration/scenarioA.itest.ts` (`npm run test:integration`), `frontend/e2e/scenarioA.e2e.mjs` (real browser).
+- Verification: backend **28 / 28 suites, 82 / 82 tests**; frontend **17 / 17 files, 74 / 74 tests**; integration **7 / 7**; browser Scenario A **29 / 29 steps, 73 / 73 figures, 0 console errors, 0 failed requests** (Assets 302,000, Net Profit 1,000, TB 303,900, stock 6 pcs); typecheck / lint / build / `prisma validate` / `prisma migrate status` all `0`; dev DB `integrity_check = ok`, `foreign_key_check = []`; production bundle contains no mock code, demo credentials or external URLs. **I1 COMPLETED AND VERIFIED**.
+- Open items carried forward: reports are computed in the renderer from backend lists (not `/api/reports/*`); sales list exposes cost to users without Profit access; backend prose errors untranslated in Urdu; Jameel Noori Nastaleeq not installed on this PC; Print/PDF not exercised in the browser run.
+- Documented in `I1_FRONTEND_BACKEND_INTEGRATION_QA_REPORT.md`; evidence in `qa-evidence/I1/`.
+- **Next Batch:** **Prompt 10 — QA: Complete Application, Financial & Security Verification**.
+
+
+## QA — Complete application, financial and security verification (2026-12-03)
+
+Scope: Prompt 10. Verification of the integrated frontend + backend on isolated SQLite databases. No Electron, installer, push, redesign or development-database reset.
+
+Fixed during QA:
+- Forward-only migration `20261203230000_qa_journal_reversal_hardening`: a journal becomes REVERSED only when its posted compensating entry exists, no other header field may change, one reversal per journal (unique index). Applied to the development database with `prisma migrate deploy` after a verified backup (`backend/prisma/backups/pre-QA-2026-12-03-erp.db`).
+- Cost and profit removed from sales, sale-return and sales-report responses for users without Profit & Loss; ledger balances withheld from entry-only users (cash/bank balances stay); dashboard endpoint requires a reporting page (`backend/src/common/security/sensitiveData.ts`).
+- Restore upload body parsed only after the Owner check; oversized requests answer 413 instead of 500; `/docs` not served in production.
+- List endpoints hold the shared read lock for the whole GET request (`backend/src/middleware/consistentRead.ts`).
+- Test helper `backend/tests/helpers/testDb.ts` retries on Windows file locks.
+
+Tests added: `backend/tests/qaGapClosure.test.ts` (10), `backend/tests/qaVoucherTypes.test.ts` (1), `frontend/src/integration/productionHardening.itest.ts` (4); browser run gained an offline blocker, print/PDF and Day End steps; `frontend/e2e/perfProbe.mjs` added. Two older tests now assert the stricter behaviour (bare reversal flip rejected; cashier gets 403 on the dashboard).
+
+Actual results: backend tsc 0, eslint 0, build 0, jest 30 suites / 93 tests; frontend typecheck 0, lint 0, 17 files / 74 tests, build 0; integration 11/11; browser run 32/32 steps, 73/73 figures, 0 console errors, 0 failed requests, 0 outside requests; development database integrity ok and still empty. One of four full backend runs had 2 failures in the database-reset helper (file lock) before the retry was added.
+
+Open: report screens still compute in the renderer instead of `/api/reports/*`; `npm audit --omit=dev` advisories (backend 8, root 4) need major upgrades and approval; Day End screen has no cash-count field; Jameel Noori Nastaleeq not available; physical printing not tested.
+
+Report: `QA_COMPLETE_APPLICATION_VERIFICATION_REPORT.md`. Decision: INTEGRATED APPLICATION QA COMPLETED — APPROVED FOR E1. Stopped before E1.

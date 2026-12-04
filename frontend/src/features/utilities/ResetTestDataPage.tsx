@@ -23,6 +23,8 @@ export function ResetTestDataPage() {
   const { t } = useTranslation();
   const bootstrap = useAppStore((s) => s.bootstrap);
   const showToast = useAppStore((s) => s.showToast);
+  // The real SQLite database never bulk-deletes posted records; only the isolated test double can reset.
+  const resetSupported = useAppStore((s) => s.storageBackend) !== 'sqlite';
 
   const [pendingMode, setPendingMode] = React.useState<ResetDemoMode | null>(null);
   const [confirmText, setConfirmText] = React.useState('');
@@ -37,11 +39,19 @@ export function ResetTestDataPage() {
         showToast(t(res.error.message, res.error.message), 'error');
         return;
       }
-      const blob = new Blob([res.data.jsonText], { type: 'application/json;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
+      if (!res.data.meta) {
+        showToast(t('utilities.backupDownloadFailed'), 'error');
+        return;
+      }
+      const file = await erpService.downloadBackupFile(res.data.meta.id);
+      if (!file.ok) {
+        showToast(t(file.error.message, file.error.message), 'error');
+        return;
+      }
+      const url = URL.createObjectURL(file.data.blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = res.data.meta.fileName;
+      a.download = file.data.fileName || res.data.meta.fileName;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1200);
       showToast(t('utilities.backupCreatedDownload'), 'success');
@@ -86,7 +96,9 @@ export function ResetTestDataPage() {
         <div className="max-w-[780px] space-y-4">
           <div className="flex items-start gap-2.5 rounded-[7px] border border-[#facc15]/60 bg-[#fefce8] p-3.5 text-[12.5px] text-[#854d0e]">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{t('utilities.resetWarningText')}</span>
+            <span>
+              {resetSupported ? t('utilities.resetWarningText') : t('utilities.resetNotAvailable')}
+            </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
@@ -95,6 +107,8 @@ export function ResetTestDataPage() {
               <span>{t('utilities.downloadBackupFirst')}</span>
             </Button>
 
+            {resetSupported ? (
+              <>
             <Button
               type="button"
               variant="danger"
@@ -122,6 +136,8 @@ export function ResetTestDataPage() {
               <RotateCcw className="h-4 w-4" />
               <span>{t('utilities.restoreSampleData')}</span>
             </Button>
+              </>
+            ) : null}
           </div>
         </div>
       </Panel>

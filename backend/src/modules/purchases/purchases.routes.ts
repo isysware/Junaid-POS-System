@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { READ_ACCESS } from '../../common/security/readAccess';
 import { z } from 'zod';
 import { validateZod } from '../../common/validation/zodValidate';
 import {
@@ -41,12 +42,12 @@ purchasesRouter.use(requireAuth);
 
 purchasesRouter.get(
   '/',
-  requireAnyRoutePermission(['purchase', 'purchaseHistory', 'purchaseReturns', 'purchaseReport24']),
+  requireAnyRoutePermission(READ_ACCESS.purchases),
   validateZod(listPurchasesQuerySchema, 'query'),
   async (req, res, next) => {
     try {
       const purchases = await listPurchases(
-        req.query as {
+        req.validatedQuery as {
           contactId?: string;
           fromDate?: string;
           toDate?: string;

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { READ_ACCESS } from '../../common/security/readAccess';
 import { z } from 'zod';
 import { validateZod } from '../../common/validation/zodValidate';
 import {
@@ -36,7 +37,7 @@ inventoryRouter.use(requireAuth);
 
 inventoryRouter.get(
   '/summary',
-  requireAnyRoutePermission(['stockEvents', 'stockReport', 'purchase', 'products']),
+  requireAnyRoutePermission(READ_ACCESS.inventorySummary),
   async (_req, res, next) => {
     try {
       const summary = await getInventorySummary();
@@ -49,12 +50,12 @@ inventoryRouter.get(
 
 inventoryRouter.get(
   '/movements',
-  requireAnyRoutePermission(['stockEvents', 'stockReport', 'productLedger24']),
+  requireAnyRoutePermission(READ_ACCESS.inventoryMovements),
   validateZod(movementsQuerySchema, 'query'),
   async (req, res, next) => {
     try {
       const movements = await listInventoryMovements(
-        req.query as { productId?: string; kind?: string; fromDate?: string; toDate?: string },
+        req.validatedQuery as { productId?: string; kind?: string; fromDate?: string; toDate?: string },
       );
       res.status(200).json({ movements });
     } catch (error) {
@@ -70,7 +71,7 @@ inventoryRouter.get(
   async (req, res, next) => {
     try {
       const layers = await listFifoLayers(
-        req.query as { productId?: string; onlyRemaining?: boolean },
+        req.validatedQuery as { productId?: string; onlyRemaining?: boolean },
       );
       res.status(200).json({ layers });
     } catch (error) {

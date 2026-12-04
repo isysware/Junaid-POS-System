@@ -7,6 +7,28 @@ export const loginSchema = z.object({
 
 export type LoginInput = z.infer<typeof loginSchema>;
 
+/** First-run protected Owner creation. Mirrors the backend rules; there is no default password. */
+export const ownerSetupSchema = z
+  .object({
+    displayName: z.string().trim().min(2, 'utilities.userNameRequired').max(80),
+    username: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .regex(/^[a-z0-9._-]{2,40}$/, 'utilities.invalidUsername'),
+    password: z
+      .string()
+      .min(8, 'auth.ownerPasswordMinLength')
+      .max(128, 'auth.passwordMaxLength'),
+    confirmPassword: z.string().min(1, 'utilities.passwordMismatch'),
+  })
+  .refine((data) => data.password === data.confirmPassword, {
+    message: 'utilities.passwordMismatch',
+    path: ['confirmPassword'],
+  });
+
+export type OwnerSetupInput = z.infer<typeof ownerSetupSchema>;
+
 export const isValidIanaTimezone = (tz: string): boolean => {
   if (!tz || !tz.trim()) return false;
   try {

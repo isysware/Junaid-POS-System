@@ -13,6 +13,21 @@ export function getTestDbPaths(): {
   return { workerDbPath, templateDbPath, devDbPath };
 }
 
+async function retryOnFileLock(action: () => void, attempts = 20, delayMs = 100): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      action();
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (attempt >= attempts || (code !== 'EBUSY' && code !== 'EPERM' && code !== 'EACCES')) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+}
+
 /**
  * Resets the isolated worker SQLite database back to a fresh migrated state
  * without ever touching the development database or triggering AuditLog delete triggers.
@@ -21,9 +36,12 @@ export async function resetIsolatedTestDb(options?: { ensureInit?: boolean }): P
   const { workerDbPath, templateDbPath } = getTestDbPaths();
 
   await disconnectPrisma(prisma);
-  fs.rmSync(`${workerDbPath}-wal`, { force: true });
-  fs.rmSync(`${workerDbPath}-shm`, { force: true });
-  fs.copyFileSync(templateDbPath, workerDbPath);
+  // Windows can keep the SQLite files locked for a moment after the client disconnects.
+  await retryOnFileLock(() => {
+    fs.rmSync(`${workerDbPath}-wal`, { force: true });
+    fs.rmSync(`${workerDbPath}-shm`, { force: true });
+    fs.copyFileSync(templateDbPath, workerDbPath);
+  });
 
   if (options?.ensureInit !== false) {
     await connectWithRetry(2, 50, prisma);

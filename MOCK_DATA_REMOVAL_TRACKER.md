@@ -1,7 +1,7 @@
 # Mock Data Removal Tracker
 
 **Project:** Junaid POS System — iSysware Trading ERP  
-**Last Updated:** 2026-12-03 (Batch D1 Completed)
+**Last Updated:** 2026-12-03 (Batch I1 Completed)
 
 This tracker records every temporary mock dependency, dummy seed source, real backend replacement status, frontend integration status, and production verification state across batches **B0.2 → B1 → D1 → E1 → R1**.
 
@@ -31,3 +31,4 @@ This tracker records every temporary mock dependency, dummy seed source, real ba
 - [x] B4 verification (`2026-12-03`): `erp.db` remains untouched with zero mock business records; all B4 sales/COGS/return tests run strictly inside `os.tmpdir()`.
 - [x] B5 verification (`2026-12-03`): `erp.db` remains untouched with zero mock business records; all B5 payment/advance/salary/voucher tests run strictly inside `os.tmpdir()`.
 - [x] B6 verification (`2026-12-03`): `erp.db` remains untouched with zero mock business records; all B6 report/ledger/reversal tests run strictly inside `os.tmpdir()`.
+- [x] I1 verification (`2026-12-03`): the running application no longer uses any mock. `frontend/src/services/erpService.ts` constructs only `HttpErpService`; no production source file imports `frontend/src/mocks/*`; the production bundle contains no `MockErpService`, `demo123` or demo-workspace code. `MockErpService` is retained only as a vitest test double (`frontend/src/tests/setup.ts`). Every row in the table above whose "Frontend Integration Status" reads "Deferred" or "Temporary MockErpService active" is superseded: all areas are integrated with the real backend as of I1. Old browser IndexedDB data is neither read, migrated nor deleted. Evidence: `I1_FRONTEND_BACKEND_INTEGRATION_QA_REPORT.md`.

@@ -1,21 +1,10 @@
 import type { IErpService } from '@shared/index';
-import { MockErpService } from '@/mocks/mockErpService';
+import { HttpErpService } from '@/services/httpErpService';
 
-declare global {
-  interface Window {
-    /**
-     * Future Phase E1 Electron preload contextBridge API.
-     * Absent in Phase F0–F7 frontend mock mode.
-     */
-    electronErp?: IErpService;
-  }
-}
-
-function resolveErpService(): IErpService {
-  if (typeof window !== 'undefined' && window.electronErp) {
-    return window.electronErp;
-  }
-  return new MockErpService();
-}
-
-export const erpService: IErpService = resolveErpService();
+/**
+ * The application talks only to the local backend (SQLite). There is no mock or browser-storage
+ * fallback at runtime: when the backend is unavailable every call fails and the UI reports it.
+ * Automated component tests substitute this module with the isolated in-memory test double
+ * (see src/tests/setup.ts); that double is never imported from production code.
+ */
+export const erpService: IErpService = new HttpErpService();

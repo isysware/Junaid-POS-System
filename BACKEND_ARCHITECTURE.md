@@ -141,3 +141,19 @@ E:\Projects\Crockery Store\
 
 ## 9. B6 Business Modules Mounted (`backend/src/app.ts`)
 - `/api/reports` (`reportsRouter`) — Read-only snapshot-consistent Reporting & Ledgers (`/dashboard`, `/trial-balance`, `/profit-loss`, `/balance-sheet`, `/general-ledger`, `/cash-book`, `/daily-transactions`, `/contact-ledger`, `/contact-balances`, `/employee-ledger`, `/stock`, `/product-ledger`, `/sales-summary`, `/purchase-summary`, `/recovery`, `/expenses-detail`)
+
+## I1 integration notes (2026-12-03)
+- **Renderer client:** `frontend/src/services/apiClient.ts` + `httpErpService.ts`. Loopback-only base URL, bearer token in `sessionStorage`, `X-Idempotency-Key` taken from the command's request id, mutations never retried automatically.
+- **Read access:** list (GET) endpoints use `requireAnyRoutePermission(READ_ACCESS.<dataset>)` from `src/common/security/readAccess.ts` — a user may read a dataset only if they hold at least one page privilege that displays it. Write endpoints keep their own checks.
+- **Query flags** are read from `req.validatedQuery` (the zod-parsed value), never from the raw query string.
+- **Added endpoints/fields:** `GET /api/sales/last-rates`; `lastPurchaseRate` in `GET /api/inventory/summary`; `databasePath` and `backupDirectory` in `GET /api/backups/preferences` (owner only).
+- **Backups:** `POST /api/backups {type:'Automatic'}` creates at most one automatic backup per business date and respects the preference. Restore carries the backup-history rows forward into the restored database so the safety backup stays listed and restorable.
+- **Body limits:** 1 MB JSON by default; 512 MB only on the restore endpoints.
+
+## QA hardening (2026-12-03)
+
+- Journal reversal: migration `20261203230000_qa_journal_reversal_hardening` lets a POSTED journal become REVERSED only when its POSTED compensating entry exists, with every other header field unchanged, and allows one reversal per journal (unique index on `reversalOfEntryId`).
+- Sensitive figures: `src/common/security/sensitiveData.ts` removes cost and profit fields from sales, sale-return and sales-report responses unless the user is the Owner or holds Profit & Loss, and withholds non-cash ledger balances from users with entry pages only. `/api/reports/dashboard` requires a reporting page.
+- Read consistency: `src/middleware/consistentRead.ts` holds the shared read lock for the whole GET request on the list routers; report, Day End and backup services take the same lock themselves. The lock is not re-entrant, so the middleware must not be mounted on routers whose handlers take it.
+- Request bodies: 1 MB limit everywhere; the restore upload (up to 512 MB) is parsed inside the backup router after the Owner check. Oversized bodies answer 413.
+- `/docs` (Swagger UI) is served only when `NODE_ENV` is not `production`.

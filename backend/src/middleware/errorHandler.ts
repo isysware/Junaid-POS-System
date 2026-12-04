@@ -70,6 +70,18 @@ export function errorHandler(
     }
   }
 
+  if (
+    typeof err === 'object' &&
+    err !== null &&
+    (err as { type?: unknown }).type === 'entity.too.large'
+  ) {
+    res.status(413).json({
+      code: 'VALIDATION_ERROR',
+      message: 'Request body is too large',
+    });
+    return;
+  }
+
   if (err instanceof SyntaxError && 'body' in err) {
     res.status(400).json({
       code: 'VALIDATION_ERROR',

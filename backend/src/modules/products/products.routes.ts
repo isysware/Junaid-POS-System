@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { READ_ACCESS } from '../../common/security/readAccess';
 import { z } from 'zod';
 import { validateZod } from '../../common/validation/zodValidate';
 import {
@@ -54,18 +55,11 @@ productsRouter.use(requireAuth);
 
 productsRouter.get(
   '/',
-  requireAnyRoutePermission([
-    'products',
-    'openStock',
-    'purchase',
-    'cashSale',
-    'creditSale',
-    'stockReport',
-  ]),
+  requireAnyRoutePermission(READ_ACCESS.products),
   validateZod(listProductsQuerySchema, 'query'),
   async (req, res, next) => {
     try {
-      const { search, category, activeOnly } = req.query as {
+      const { search, category, activeOnly } = req.validatedQuery as {
         search?: string;
         category?: string;
         activeOnly?: boolean;

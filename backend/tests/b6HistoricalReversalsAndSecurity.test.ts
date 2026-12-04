@@ -120,7 +120,32 @@ describe('B6 Scenario G (Controlled Reversal & Historical Dates), Scenario J (Em
     expect((await request(app).get('/api/reports/balance-sheet').set('Authorization', `Bearer ${opToken}`)).status).toBe(403);
     expect((await request(app).get('/api/reports/stock').set('Authorization', `Bearer ${opToken}`)).status).toBe(403);
 
-    const dash = await request(app).get('/api/reports/dashboard').set('Authorization', `Bearer ${opToken}`);
+    // QA hardening: a sales-only cashier holds no reporting page and gets no business overview at all.
+    const cashierDash = await request(app).get('/api/reports/dashboard').set('Authorization', `Bearer ${opToken}`);
+    expect(cashierDash.status).toBe(403);
+
+    // A user with a reporting page but without Profit & Loss sees the overview with profit/COGS removed.
+    const reporter = await request(app)
+      .post('/api/users')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({
+        displayName: 'Reporter',
+        username: 'reporter1',
+        password: 'OpPassword#123',
+        confirmPassword: 'OpPassword#123',
+        active: true,
+      });
+    await request(app)
+      .put(`/api/users/${reporter.body.user.id}/privileges`)
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .send({ privileges: ['tb'] });
+    const reporterLogin = await request(app).post('/api/auth/login').send({
+      username: 'reporter1',
+      password: 'OpPassword#123',
+    });
+    const dash = await request(app)
+      .get('/api/reports/dashboard')
+      .set('Authorization', `Bearer ${reporterLogin.body.token as string}`);
     expect(dash.status).toBe(200);
     expect(dash.body.cogsPaisa).toBeUndefined();
     expect(dash.body.grossProfitPaisa).toBeUndefined();

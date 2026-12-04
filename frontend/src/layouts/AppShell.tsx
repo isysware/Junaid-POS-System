@@ -80,6 +80,8 @@ export function AppShell() {
     }
   }, [currentRoute, navigate, session, showToast, t]);
 
+  const routeDenied = Boolean(session && currentRoute && !isRouteAllowed(session, currentRoute.id));
+
   const isUrdu = i18n.language === 'ur';
   const businessDisplayName = isUrdu
     ? settings?.businessNameUr || settings?.businessName || t('app.name')
@@ -351,7 +353,8 @@ export function AppShell() {
           <React.Suspense
             fallback={<div className="p-6 text-[13px] text-muted">{t('common.loading')}</div>}
           >
-            <Outlet />
+            {/* A screen the user may not open is never mounted, so it cannot request data. */}
+            {routeDenied ? null : <Outlet />}
           </React.Suspense>
         </main>
       </div>

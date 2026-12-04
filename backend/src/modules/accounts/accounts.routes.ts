@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import { READ_ACCESS } from '../../common/security/readAccess';
+import { redactAccountBalances } from '../../common/security/sensitiveData';
 import { z } from 'zod';
 import { validateZod } from '../../common/validation/zodValidate';
 import {
@@ -29,34 +31,17 @@ accountsRouter.use(requireAuth);
 
 accountsRouter.get(
   '/',
-  requireAnyRoutePermission([
-    'coa',
-    'openCash',
-    'openCustomer',
-    'openSupplier',
-    'openParty',
-    'openStock',
-    'purchase',
-    'cashSale',
-    'creditSale',
-    'cashReceipt',
-    'cashPayment',
-    'expenses',
-    'jv24',
-    'tb',
-    'profit',
-    'bs',
-  ]),
+  requireAnyRoutePermission(READ_ACCESS.accounts),
   validateZod(listAccountsQuerySchema, 'query'),
   async (req, res, next) => {
     try {
-      const { activeOnly, type, search } = req.query as {
+      const { activeOnly, type, search } = req.validatedQuery as {
         activeOnly?: boolean;
         type?: ChartAccount['type'];
         search?: string;
       };
       const accounts = await listAccounts({ activeOnly, type, search });
-      res.status(200).json({ accounts });
+      res.status(200).json({ accounts: redactAccountBalances(req.auth!, accounts) });
     } catch (error) {
       next(error);
     }
