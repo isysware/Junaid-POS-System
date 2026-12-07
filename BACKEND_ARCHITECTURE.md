@@ -157,3 +157,11 @@ E:\Projects\Crockery Store\
 - Read consistency: `src/middleware/consistentRead.ts` holds the shared read lock for the whole GET request on the list routers; report, Day End and backup services take the same lock themselves. The lock is not re-entrant, so the middleware must not be mounted on routers whose handlers take it.
 - Request bodies: 1 MB limit everywhere; the restore upload (up to 512 MB) is parsed inside the backup router after the Owner check. Oversized bodies answer 413.
 - `/docs` (Swagger UI) is served only when `NODE_ENV` is not `production`.
+
+## E1 desktop shell (2026-12-06)
+
+- The backend is started by the Electron main process as a child of Electron's own Node runtime (`ELECTRON_RUN_AS_NODE=1`), bound to `127.0.0.1` on a free port chosen at each launch. Closing its input stream (`ERP_WATCH_STDIN=1`) triggers the normal graceful shutdown.
+- `ERP_DESKTOP_TOKEN`: when set, every `/api` request must carry the same value in `X-Desktop-Token` (403 otherwise). `ERP_ALLOWED_ORIGIN`: when set, it is the only web origin granted by CORS; other origins receive 403.
+- Production data lives under `%APPDATA%\iSysware Trading ERP\` (`Database\trading_erp.sqlite`, `Backups\`, `Logs\`, `config\`). `DATABASE_URL`, `ERP_BACKUP_DIR` and `JWT_SECRET` are supplied by the shell; no `.env` is used on the client PC.
+- Before the backend starts, the shell inspects `_prisma_migrations`, refuses databases from a newer version or with an interrupted migration, takes a verified `VACUUM INTO` safety copy when an upgrade is pending, runs `prisma migrate deploy`, and checks integrity and foreign keys. `prisma` is therefore a runtime dependency of the backend.
+- Details and verification: `E1_ELECTRON_DESKTOP_QA_REPORT.md`.

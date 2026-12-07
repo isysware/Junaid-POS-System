@@ -70,6 +70,14 @@ export function errorHandler(
     }
   }
 
+  if (err instanceof Error && err.message === 'Not allowed by CORS') {
+    res.status(403).json({
+      code: 'FORBIDDEN',
+      message: 'Origin not allowed',
+    });
+    return;
+  }
+
   if (
     typeof err === 'object' &&
     err !== null &&

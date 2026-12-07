@@ -19,8 +19,9 @@ import {
 import { Button } from '@/components/ui/button';
 import { CashMemoSheet } from '@/components/common/CashMemoSheet';
 import { buildCashMemoHtml, getCashMemoLabels } from '@/lib/cashMemo';
+import { getElectronDesktop } from '@/lib/desktopBridge';
 import { printReportHtml } from '@/lib/reportExport';
-import { Printer } from 'lucide-react';
+import { FileDown, Printer } from 'lucide-react';
 
 export interface TradeDocumentModalProps {
   doc: TradeDocument | null;
@@ -143,6 +144,25 @@ export function TradeDocumentModal({
             >
               <Printer className="h-4 w-4" />
               <span>{t('reports.printPdf')}</span>
+            </Button>
+          ) : null}
+          {printPayload && getElectronDesktop() ? (
+            <Button
+              type="button"
+              onClick={() => {
+                const desktop = getElectronDesktop();
+                if (!desktop) return;
+                const contentHtml = buildCashMemoHtml(printPayload, getCashMemoLabels(t));
+                void desktop.exportHtmlToPdf({
+                  html: `<div dir="${isUrdu ? 'rtl' : 'ltr'}">${contentHtml}</div>`,
+                  paperSize: printPayload.format,
+                  defaultFileName: `${printPayload.ref}_${printPayload.format}.pdf`,
+                  title: printPayload.ref,
+                });
+              }}
+            >
+              <FileDown className="h-4 w-4" />
+              <span>PDF</span>
             </Button>
           ) : null}
           {onRequestReturn && !doc.returned && !activeReturn ? (

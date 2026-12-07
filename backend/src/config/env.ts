@@ -36,6 +36,8 @@ export interface EnvConfig {
   LOGIN_RATE_LIMIT_WINDOW_MS: number;
   LOGIN_RATE_LIMIT_MAX: number;
   NODE_ENV: 'development' | 'production' | 'test';
+  ERP_DESKTOP_TOKEN?: string;
+  ERP_ALLOWED_ORIGIN?: string;
 }
 
 const INSECURE_PLACEHOLDER_SECRETS = new Set([
@@ -107,6 +109,8 @@ const envSchema = Joi.object({
   LOGIN_RATE_LIMIT_WINDOW_MS: Joi.number().integer().min(1000).default(900000),
   LOGIN_RATE_LIMIT_MAX: Joi.number().integer().min(1).default(10),
   NODE_ENV: Joi.string().valid('development', 'production', 'test').default('development'),
+  ERP_DESKTOP_TOKEN: Joi.string().min(16).optional().allow(''),
+  ERP_ALLOWED_ORIGIN: Joi.string().trim().optional().allow(''),
 }).unknown(true);
 
 export function parseEnv(rawEnv: NodeJS.ProcessEnv): EnvConfig {
@@ -130,6 +134,8 @@ export function parseEnv(rawEnv: NodeJS.ProcessEnv): EnvConfig {
     LOGIN_RATE_LIMIT_WINDOW_MS: value.LOGIN_RATE_LIMIT_WINDOW_MS as number,
     LOGIN_RATE_LIMIT_MAX: value.LOGIN_RATE_LIMIT_MAX as number,
     NODE_ENV: value.NODE_ENV as EnvConfig['NODE_ENV'],
+    ERP_DESKTOP_TOKEN: (value.ERP_DESKTOP_TOKEN as string | undefined)?.trim() || undefined,
+    ERP_ALLOWED_ORIGIN: (value.ERP_ALLOWED_ORIGIN as string | undefined)?.trim() || undefined,
   };
 }
 

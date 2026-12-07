@@ -29,6 +29,16 @@ process.on('SIGTERM', () => {
   void shutdown('SIGTERM');
 });
 
+if (process.env.ERP_WATCH_STDIN === '1') {
+  process.stdin.resume();
+  process.stdin.on('end', () => {
+    void shutdown('STDIN_END');
+  });
+  process.stdin.on('close', () => {
+    void shutdown('STDIN_CLOSE');
+  });
+}
+
 async function bootstrap(): Promise<void> {
   try {
     await connectWithRetry(10, 2000);

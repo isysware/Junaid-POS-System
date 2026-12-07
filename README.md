@@ -17,3 +17,12 @@ Offline Windows desktop trading & accounting ERP (`React + Vite + TypeScript + N
   - `npm.cmd run build`
   - `npm.cmd test`
 - **Backend (`E:\Projects\Crockery Store\backend`):** See [backend/README.md](backend/README.md).
+
+## Desktop application (E1)
+
+- Build everything: `npm run electron:build`
+- Start the desktop app from source: `npm run electron:start`
+- Electron unit and lifecycle tests: `npm run electron:test`
+- Full desktop check in an isolated temporary data folder: `node electron/e2e/desktopSmoke.mjs`
+- Data folder: `%APPDATA%\iSysware Trading ERP\`. Set `ERP_DATA_DIR` to use another folder (tests do this).
+- The first launch shows Owner Setup; there are no default credentials.

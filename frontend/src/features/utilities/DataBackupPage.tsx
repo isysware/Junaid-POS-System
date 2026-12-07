@@ -1,9 +1,10 @@
-﻿import * as React from 'react';
+import * as React from 'react';
 import { useTranslation } from 'react-i18next';
 import { Download, FolderOpen, RotateCcw, Upload } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import type { BackupRestoreSource, DemoBackupMeta } from '@shared/index';
 import { erpService } from '@/services/erpService';
+import { base64ToBlob, blobToBase64, getElectronDesktop } from '@/lib/desktopBridge';
 import { createRequestId } from '@/lib/utils';
 import { formatLocalDateTime, resolveTimezone } from '@/lib/date';
 import { useAppStore } from '@/store/useAppStore';
@@ -153,7 +154,17 @@ export function DataBackupPage() {
       }
 
       if (!savedToFolder) {
-        triggerFileDownload(fileName, file.data.blob);
+        const desktop = getElectronDesktop();
+        if (desktop) {
+          const base64Data = await blobToBase64(file.data.blob);
+          const saveRes = await desktop.saveBackupCopy({ defaultFileName: fileName, base64Data });
+          if (saveRes.canceled) {
+            await loadData();
+            return;
+          }
+        } else {
+          triggerFileDownload(fileName, file.data.blob);
+        }
       }
 
       showToast(
@@ -207,7 +218,14 @@ export function DataBackupPage() {
       setErrorMsg(t(res.error.message, res.error.message));
       return;
     }
-    triggerFileDownload(res.data.fileName || meta.fileName, res.data.blob);
+    const fileName = res.data.fileName || meta.fileName;
+    const desktop = getElectronDesktop();
+    if (desktop) {
+      const base64Data = await blobToBase64(res.data.blob);
+      await desktop.saveBackupCopy({ defaultFileName: fileName, base64Data });
+      return;
+    }
+    triggerFileDownload(fileName, res.data.blob);
   }
 
   async function confirmRestore() {
@@ -327,7 +345,29 @@ export function DataBackupPage() {
               className="hidden"
               onChange={handleFileSelected}
             />
-            <Button type="button" disabled={busy} onClick={() => fileInputRef.current?.click()}>
+            <Button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                const desktop = getElectronDesktop();
+                if (desktop) {
+                  setErrorMsg(null);
+                  try {
+                    const picked = await desktop.openRestoreFile();
+                    if (picked.canceled || !picked.base64Data || !picked.fileName) return;
+                    const blob = base64ToBlob(picked.base64Data, 'application/x-sqlite3');
+                    setPendingRestore({
+                      label: picked.fileName,
+                      source: { kind: 'file', fileName: picked.fileName, blob },
+                    });
+                  } catch (err) {
+                    setErrorMsg(err instanceof Error ? err.message : 'Invalid backup file');
+                  }
+                  return;
+                }
+                fileInputRef.current?.click();
+              }}
+            >
               <Upload className="h-4 w-4" />
               <span>{t('utilities.restoreBackup')}</span>
             </Button>

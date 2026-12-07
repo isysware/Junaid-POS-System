@@ -617,3 +617,42 @@ Scope: Pre-Electron Final Correction & Acceptance against baseline commit `4260a
 - SQLite DB (`erp.db`): `PRAGMA integrity_check = ok`, `PRAGMA foreign_key_check = []`.
 
 **Decision:** PRE-ELECTRON ACCEPTANCE PASSED — APPROVED FOR PROMPT 11.
+
+
+---
+
+## E1 — Electron Offline Desktop Integration (2026-12-06)
+
+Scope: Prompt 11. Electron shell around the existing frontend, backend, Prisma and SQLite. No installer, push, redesign or business-logic change.
+
+Implemented: `electron/` workspace (main, preload, `app://` protocol, data paths, backend child-process manager, database inspect/backup/migrate/verify step, validated IPC for dialogs, save, print and PDF, rotating redacted log); per-launch desktop token and single allowed origin in the backend; frontend desktop bridge for exports, backup copy, restore and image selection.
+
+Fixed during verification: pre-upgrade safety backup failed on Windows (path backslashes lost) — path now passed through the environment; foreign-origin requests answered 500 — now 403; redirects and webviews not blocked, no application identity, renderer crashes not logged — added; desktop smoke script corrected and extended to 47 checks; `electron/src/recovery.test.ts` added (upgrade, crash, port conflict).
+
+Actual results: backend tsc 0, eslint 0, build 0, jest 31 suites / 97 tests; root typecheck 0, lint 0, 17 files / 75 tests, build 0; Electron build 0, 3 files / 8 tests; integration 11 / 11; browser run 32 / 32 steps, 73 / 73 figures; desktop run 47 / 47 checks, 0 console errors, 0 external requests (TB 303,900, Net Profit 1,000, Assets 302,000; identical after restart and after restore).
+
+Notes: this workspace is a fresh clone without a development database, `.env` or backups, so no pre-E1 backup could be taken; E1 stores data only under `%APPDATA%\iSysware Trading ERP\` (or `ERP_DATA_DIR` for tests).
+
+Open: Electron 35.7.5 support status to confirm before packaging; Urdu font file and licence; per-user vs shared workspace; npm audit upgrades; physical printing and real dialogs not exercised; packaged build belongs to R1.
+
+Report: `E1_ELECTRON_DESKTOP_QA_REPORT.md`. Decision: E1 COMPLETED AND VERIFIED — APPROVED FOR R1. Stopped before R1.
+
+
+---
+
+## R1 — Windows Production EXE Installer & Release Packaging (2026-12-07)
+
+- **Scope:** Prompt 12 (R1). Unsigned x64 NSIS installer via `electron-builder` (`electron/electron-builder.config.cjs`, `electron/scripts/stage-release.mjs`, `electron/scripts/after-pack.cjs`).
+- **Artifact:** `release/dist/iSysware-Trading-ERP-Setup-1.0.0-x64.exe` (`199,498,527` bytes, SHA-256: `1EA2A6E1B1046F3D330ED3084150B7CDB2CD56ECA0E525B81BF27AA61B38FA69`, unsigned x64 per-user NSIS installer).
+- **Verification:** Installed app smoke + Scenario A financial reconciliation (`qa-evidence/R1/desktop-smoke-result.json`), offline PDF/XLSX/CSV exports, and 16/16 upgrade (`1.0.0 -> 1.0.1`), uninstall, and reinstall lifecycle checks (`qa-evidence/R1/installer-lifecycle-result.json`) all passed.
+- **Report:** `R1_WINDOWS_INSTALLER_QA_REPORT.md`. **Decision:** `R1 COMPLETED AND VERIFIED — APPROVED FOR FINAL WINDOWS QA`.
+
+
+---
+
+## Prompt 13 — Final Windows, Hardware & Production Release Acceptance (2026-12-07)
+
+- **Client Delivery Package:** Prepared in `release/client-delivery/` (`iSysware-Trading-ERP-Setup-1.0.0-x64.exe`, `SHA256SUMS.txt`, `CLIENT_INSTALLATION_AND_USER_GUIDE.md`).
+- **Host & Hardware Check:** `Microsoft Windows NT 10.0.19045.0` (`AMD64`); only virtual printers present (`Microsoft Print to PDF`, `XPS`, `OneNote`, `Fax`), no physical printer or external USB drive connected.
+- **Report:** `FINAL_WINDOWS_PRODUCTION_RELEASE_QA_REPORT.md`.
+- **Decision:** `RELEASE CANDIDATE READY — MANUAL HARDWARE VERIFICATION PENDING`.

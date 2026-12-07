@@ -2,6 +2,7 @@ import * as React from 'react';
 import { ImageOff, Upload } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
+import { getElectronDesktop } from '@/lib/desktopBridge';
 import { processUploadedImage } from '@/lib/image';
 
 export interface ImageUploadBoxProps {
@@ -70,7 +71,22 @@ export function ImageUploadBox({
         <Button
           type="button"
           size="sm"
-          onClick={() => inputRef.current?.click()}
+          onClick={async () => {
+            const desktop = getElectronDesktop();
+            if (desktop) {
+              setError('');
+              try {
+                const picked = await desktop.openImageFile();
+                if (!picked.canceled && picked.dataUrl) {
+                  onChange(picked.dataUrl);
+                }
+              } catch (err) {
+                setError(err instanceof Error ? err.message : t('company.invalidLogoError'));
+              }
+              return;
+            }
+            inputRef.current?.click();
+          }}
           className="flex-1"
         >
           <Upload className="h-3.5 w-3.5" />

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import cors from 'cors';
 import express, { Express } from 'express';
 import helmet from 'helmet';
@@ -65,15 +66,34 @@ const ALLOWED_ORIGIN_PATTERNS = [
 export interface CreateAppOptions {
   loginRateLimitWindowMs?: number;
   loginRateLimitMax?: number;
+  desktopToken?: string;
+  allowedOrigin?: string;
+}
+
+function timingSafeTokenEqual(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
 }
 
 export function createApp(options: CreateAppOptions = {}): Express {
   const application = express();
+  const desktopToken = options.desktopToken ?? env.ERP_DESKTOP_TOKEN;
+  const allowedOrigin = options.allowedOrigin ?? env.ERP_ALLOWED_ORIGIN;
 
   application.use(helmet());
   application.use(
     cors({
       origin(origin, callback) {
+        if (allowedOrigin) {
+          if (!origin || origin === allowedOrigin) {
+            callback(null, true);
+            return;
+          }
+          callback(new Error('Not allowed by CORS'));
+          return;
+        }
         if (!origin || ALLOWED_ORIGIN_PATTERNS.some((pattern) => pattern.test(origin))) {
           callback(null, true);
           return;
@@ -83,6 +103,26 @@ export function createApp(options: CreateAppOptions = {}): Express {
       exposedHeaders: ['Content-Disposition', 'X-Backup-Checksum-Sha256'],
     }),
   );
+
+  // When running inside the Electron desktop shell, require the per-launch process-scoped
+  // desktop token on all API routes so unauthorized local web content cannot access the API.
+  if (desktopToken) {
+    application.use('/api', (req, res, next) => {
+      if (req.method === 'OPTIONS') {
+        next();
+        return;
+      }
+      const provided = req.header('x-desktop-token') ?? '';
+      if (!provided || !timingSafeTokenEqual(provided, desktopToken)) {
+        res.status(403).json({
+          code: 'FORBIDDEN',
+          message: 'Desktop session token required',
+        });
+        return;
+      }
+      next();
+    });
+  }
   // Restore uploads carry a whole SQLite file. Their (large) body is parsed inside the backup router,
   // only after the caller is authenticated as the protected Owner; nothing else may exceed 1 MB.
   const defaultJsonParser = express.json({ limit: '1mb' });

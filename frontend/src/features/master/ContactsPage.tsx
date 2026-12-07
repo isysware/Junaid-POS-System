@@ -121,8 +121,12 @@ export function ContactsPage({ roleView }: ContactsPageProps) {
 
   const previewCode = React.useMemo(() => {
     if (editingContact) return editingContact.code;
-    return `C-${String(contacts.length + 1).padStart(3, '0')} (Auto)`;
-  }, [contacts.length, editingContact]);
+    const maxNum = contacts.reduce((max, c) => {
+      const m = /^C-(\d+)$/.exec(c.code);
+      return m ? Math.max(max, Number(m[1])) : max;
+    }, 0);
+    return `C-${String(maxNum + 1).padStart(3, '0')} (Auto)`;
+  }, [contacts, editingContact]);
 
   const submitSave = async (values: ContactUpsertInput) => {
     setSubmitError('');

@@ -1,5 +1,6 @@
 import Papa from 'papaparse';
 import { formatPaisa, sanitizeSpreadsheetText } from '@shared/index';
+import { bytesToBase64, getElectronDesktop } from '@/lib/desktopBridge';
 
 export interface ExportColumnDef {
   label: string;
@@ -154,10 +155,21 @@ export async function exportReportXlsx(payload: ReportExportPayload): Promise<vo
   });
 
   const buffer = await workbook.xlsx.writeBuffer();
+  const filename = `${safeFileSlug(payload.filenameBase)}.xlsx`;
+  const desktop = getElectronDesktop();
+  if (desktop) {
+    const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer as ArrayBuffer);
+    await desktop.saveExportFile({
+      defaultFileName: filename,
+      kind: 'xlsx',
+      base64Data: bytesToBase64(bytes),
+    });
+    return;
+  }
   const blob = new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
-  triggerDownload(`${safeFileSlug(payload.filenameBase)}.xlsx`, blob);
+  triggerDownload(filename, blob);
 }
 
 export function exportReportCsv(payload: ReportExportPayload): void {
@@ -184,10 +196,21 @@ export function exportReportCsv(payload: ReportExportPayload): void {
   }
 
   const csv = Papa.unparse(lines);
+  const filename = `${safeFileSlug(payload.filenameBase)}.csv`;
+  const desktop = getElectronDesktop();
+  if (desktop) {
+    const encoded = new TextEncoder().encode(`\ufeff${csv}\r\n`);
+    void desktop.saveExportFile({
+      defaultFileName: filename,
+      kind: 'csv',
+      base64Data: bytesToBase64(encoded),
+    });
+    return;
+  }
   const blob = new Blob([`\ufeff${csv}\r\n`], {
     type: 'text/csv;charset=utf-8',
   });
-  triggerDownload(`${safeFileSlug(payload.filenameBase)}.csv`, blob);
+  triggerDownload(filename, blob);
 }
 
 export function printReportHtml(params: {
@@ -216,16 +239,7 @@ export function printReportHtml(params: {
   }
 
   const paper = params.paperSize ?? 'A4';
-  if (paper === '80mm') {
-    const h = Math.max(80, params.thermalHeightMm ?? 210);
-    pageStyle.textContent = `@page { size: 80mm ${h}mm; margin: 0; }`;
-  } else {
-    pageStyle.textContent = `@page { size: ${paper}; margin: 8mm; }`;
-  }
-
-  root.setAttribute('dir', params.isRtl ? 'rtl' : 'ltr');
-  root.className = paper === '80mm' ? 'erp-print-thermal' : 'erp-print-sheet';
-  root.innerHTML =
+  const bodyHtml =
     paper === '80mm' || params.rawDocument
       ? params.contentHtml
       : `<div class="erp-print-doc">
@@ -241,6 +255,29 @@ export function printReportHtml(params: {
           </div>
           ${params.contentHtml}
         </div>`;
+
+  const desktop = getElectronDesktop();
+  if (desktop) {
+    const wrappedDirHtml = `<div dir="${params.isRtl ? 'rtl' : 'ltr'}" class="${paper === '80mm' ? 'erp-print-thermal' : 'erp-print-sheet'}">${bodyHtml}</div>`;
+    void desktop.printHtml({
+      html: wrappedDirHtml,
+      paperSize: paper,
+      thermalHeightMm: params.thermalHeightMm,
+      title: params.title,
+    });
+    return;
+  }
+
+  if (paper === '80mm') {
+    const h = Math.max(80, params.thermalHeightMm ?? 210);
+    pageStyle.textContent = `@page { size: 80mm ${h}mm; margin: 0; }`;
+  } else {
+    pageStyle.textContent = `@page { size: ${paper}; margin: 8mm; }`;
+  }
+
+  root.setAttribute('dir', params.isRtl ? 'rtl' : 'ltr');
+  root.className = paper === '80mm' ? 'erp-print-thermal' : 'erp-print-sheet';
+  root.innerHTML = bodyHtml;
 
   window.print();
 }

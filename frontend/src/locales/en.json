@@ -184,7 +184,7 @@
     "customerList24": "Current active customer master directory.",
     "expenseDetail24": "Filtered expense detail by account and voucher.",
     "invoicePrint24": "Batch and single invoice printing in 80mm thermal, A5, and A4 formats.",
-    "backup": "Local storage backup/restore controls (native SQLite backup deferred to Electron phase).",
+    "backup": "Local SQLite database backup, restore, and automatic safety backup controls.",
     "users": "Manage local user accounts (protected administrator preserved).",
     "privileges": "Assign per-screen navigation and action permissions.",
     "dayEnd": "Verify daily totals, close open business day, and advance to next date.",

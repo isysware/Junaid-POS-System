@@ -1,4 +1,5 @@
 import type { ServiceError, ServiceErrorCode, ServiceResult } from '@shared/index';
+import { getElectronDesktop } from '@/lib/desktopBridge';
 
 /**
  * Centralized typed client for the local loopback ERP backend.
@@ -24,9 +25,11 @@ const SAFE_READ_RETRIES = 2;
 const LOOPBACK_URL_PATTERN = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?$/;
 
 export function resolveApiBaseUrl(): string {
+  const desktop = getElectronDesktop();
+  const fromDesktop = desktop ? desktop.getApiConfig().apiBaseUrl : undefined;
   const fromWindow = typeof window !== 'undefined' ? window.__ERP_API_BASE_URL__ : undefined;
   const fromEnv = (import.meta as { env?: { VITE_API_BASE_URL?: string } }).env?.VITE_API_BASE_URL;
-  const candidate = (fromWindow || fromEnv || DEFAULT_API_BASE_URL).trim().replace(/\/+$/, '');
+  const candidate = (fromDesktop || fromWindow || fromEnv || DEFAULT_API_BASE_URL).trim().replace(/\/+$/, '');
   // The ERP is a single-PC offline product: refuse anything that is not a loopback address.
   return LOOPBACK_URL_PATTERN.test(candidate) ? candidate : DEFAULT_API_BASE_URL;
 }
@@ -157,6 +160,10 @@ async function performFetch(
 ): Promise<{ response: Response } | { ok: false; error: ServiceError }> {
   const method = options.method ?? 'GET';
   const headers: Record<string, string> = { Accept: accept };
+  const desktop = getElectronDesktop();
+  if (desktop) {
+    headers['X-Desktop-Token'] = desktop.getApiConfig().desktopToken;
+  }
   const token = getSessionToken();
   if (token && !options.anonymous) {
     headers.Authorization = `Bearer ${token}`;

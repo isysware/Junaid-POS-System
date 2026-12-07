@@ -74,7 +74,7 @@ export function GeneralLedgerPage({ mode }: GeneralLedgerPageProps) {
   }, []);
 
   const invalidDateRange = Boolean(from && to && from > to);
-  const targetCode = mode === 'cashbook' ? '1000' : selectedCode;
+  const targetCode = mode === 'cashbook' ? (selectedCode || '1000') : selectedCode;
   const activeAccount = React.useMemo(
     () =>
       ledgerReport?.account ??
@@ -100,7 +100,7 @@ export function GeneralLedgerPage({ mode }: GeneralLedgerPageProps) {
       const req =
         mode === 'cashbook'
           ? erpService.getCashBookReport({
-              accountCode: '1000',
+              accountCode: targetCode,
               fromDate: from || undefined,
               toDate: to || undefined,
             })
@@ -308,7 +308,27 @@ export function GeneralLedgerPage({ mode }: GeneralLedgerPageProps) {
               setContactFilter('');
             }}
             extraControls={
-              mode === 'gl' && activeAccount ? (
+              mode === 'cashbook' ? (
+                <div className="grid min-w-[220px] gap-1.5">
+                  <Label>{t('accounts.accountName')}</Label>
+                  <Select value={targetCode} onChange={(e) => setSelectedCode(e.target.value)}>
+                    {accounts
+                      .filter(
+                        (a) =>
+                          a.code === '1000' ||
+                          a.code === '1010' ||
+                          a.code === '1020' ||
+                          a.code === '1030' ||
+                          (a.type === 'Asset' && /cash|bank|jazz|easy|wallet/i.test(a.name)),
+                      )
+                      .map((a) => (
+                        <option key={a.code} value={a.code}>
+                          {a.code} — {a.name}
+                        </option>
+                      ))}
+                  </Select>
+                </div>
+              ) : mode === 'gl' && activeAccount ? (
                 <div className="grid min-w-[200px] gap-1.5">
                   <Label>{t('common.contact')}</Label>
                   <Select value={contactFilter} onChange={(e) => setContactFilter(e.target.value)}>

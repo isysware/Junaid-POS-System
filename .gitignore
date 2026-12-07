@@ -34,3 +34,6 @@ test-results/
 .DS_Store
 Thumbs.db
 *.log
+
+# Release staging and installer output (never commit)
+release/

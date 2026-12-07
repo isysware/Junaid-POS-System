@@ -656,8 +656,27 @@ html[dir='rtl'] .subnav-item {
   font-size: 0.96em;
 }
 
+.erp-cash-memo--80mm .erp-cm-bottom {
+  flex-direction: column;
+  gap: 6px;
+}
+
+.erp-cash-memo--80mm .erp-cm-left-summary {
+  width: 100%;
+}
+
+.erp-cash-memo--80mm .erp-cm-qty-table {
+  width: 100%;
+}
+
 .erp-cash-memo--80mm .erp-cm-right-summary {
-  max-width: 175px;
+  width: 100%;
+  max-width: 100%;
+  margin-inline-start: 0;
+}
+
+.erp-cash-memo--80mm .erp-cm-sum-row span:last-child {
+  white-space: nowrap;
 }
 
 .erp-cm-sum-row {

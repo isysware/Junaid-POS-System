@@ -1,6 +1,7 @@
 import type ExcelJS from 'exceljs';
 import Papa from 'papaparse';
 import Decimal from 'decimal.js';
+import { blobToBase64, getElectronDesktop } from '@/lib/desktopBridge';
 import {
   BULK_IMPORT_HEADERS,
   BULK_SAMPLE_ROWS,
@@ -18,6 +19,14 @@ export interface ParsedImportOutcome {
 }
 
 function triggerDownload(filename: string, blob: Blob): void {
+  const desktop = getElectronDesktop();
+  if (desktop) {
+    const kind = filename.toLowerCase().endsWith('.csv') ? 'csv' : 'xlsx';
+    void blobToBase64(blob).then((base64Data) =>
+      desktop.saveExportFile({ defaultFileName: filename, kind, base64Data }),
+    );
+    return;
+  }
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
