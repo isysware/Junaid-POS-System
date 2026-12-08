@@ -75,6 +75,19 @@ export interface ElectronDesktopBridge {
     defaultFileName: string;
     base64Data: string;
   }): Promise<SaveFileResult>;
+  getBackupDestination(): Promise<{
+    configuredPath: string | null;
+    available: boolean;
+    writable: boolean;
+    reason?: string;
+  }>;
+  browseBackupDestination(): Promise<{
+    canceled: boolean;
+    configuredPath: string | null;
+    available: boolean;
+    writable: boolean;
+    reason?: string;
+  }>;
   openRestoreFile(): Promise<OpenRestoreFileResult>;
   openImageFile(): Promise<OpenImageFileResult>;
   openImportFile(): Promise<OpenImportFileResult>;

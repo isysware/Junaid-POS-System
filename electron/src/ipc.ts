@@ -10,6 +10,7 @@ import {
   saveExportSchema,
 } from './ipcSchemas';
 import type { DesktopLogger } from './logger';
+import { getBackupDestinationStatus, saveBackupDestination } from './backupDestination';
 import { APP_ORIGIN, isPathProtected, type DesktopDataPaths } from './paths';
 
 const SQLITE_MAGIC_HEADER = Buffer.from('SQLite format 3\0', 'ascii');
@@ -231,11 +232,52 @@ export function registerIpcHandlers(ctx: IpcContext): void {
     return { canceled: false, filePath: dialogRes.filePath };
   });
 
+  ipcMain.handle('desktop:get-backup-destination', async (event) => {
+    assertTrustedInvoke(event);
+    return getBackupDestinationStatus(ctx.dataPaths.appConfigPath);
+  });
+
+  ipcMain.handle('desktop:browse-backup-destination', async (event) => {
+    assertTrustedInvoke(event);
+    const parentWin = ctx.getMainWindow() ?? undefined;
+    const current = getBackupDestinationStatus(ctx.dataPaths.appConfigPath);
+    const dialogRes = await dialog.showOpenDialog(parentWin as BrowserWindow, {
+      title: 'Select External Backup Folder',
+      properties: ['openDirectory'],
+      ...(current.configuredPath && fs.existsSync(current.configuredPath)
+        ? { defaultPath: current.configuredPath }
+        : {}),
+    });
+
+    if (dialogRes.canceled || dialogRes.filePaths.length === 0) {
+      return { canceled: true, ...current };
+    }
+
+    const chosen = dialogRes.filePaths[0];
+    if (isPathProtected(chosen, ctx.dataPaths, ctx.appRoot)) {
+      throw new Error('Cannot select the protected application or live database directory as backup destination.');
+    }
+
+    const status = saveBackupDestination(ctx.dataPaths.appConfigPath, chosen);
+    ctx.logger.info('Updated external backup destination', {
+      configuredPath: status.configuredPath,
+      available: status.available,
+      writable: status.writable,
+    });
+    return { canceled: false, ...status };
+  });
+
   ipcMain.handle('desktop:open-restore-file', async (event) => {
     assertTrustedInvoke(event);
     const parentWin = ctx.getMainWindow() ?? undefined;
+    const dest = getBackupDestinationStatus(ctx.dataPaths.appConfigPath);
+    const defaultDir =
+      dest.configuredPath && fs.existsSync(dest.configuredPath)
+        ? dest.configuredPath
+        : ctx.dataPaths.backupDir;
     const dialogRes = await dialog.showOpenDialog(parentWin as BrowserWindow, {
       title: 'Select SQLite Backup File to Restore',
+      defaultPath: defaultDir,
       properties: ['openFile'],
       filters: [{ name: 'SQLite Database Backup', extensions: ['db', 'sqlite'] }],
     });

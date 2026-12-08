@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useTranslation } from 'react-i18next';
-import { Download, FolderOpen, RotateCcw, Upload } from 'lucide-react';
+import { Download, FolderOpen, RefreshCw, RotateCcw, Upload } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import type { BackupRestoreSource, DemoBackupMeta } from '@shared/index';
 import { erpService } from '@/services/erpService';
@@ -64,6 +64,16 @@ export function DataBackupPage() {
   const [folderHandle, setFolderHandle] = React.useState<DirectoryHandleLike | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+  const [destStatus, setDestStatus] = React.useState<{
+    configuredPath: string | null;
+    available: boolean;
+    writable: boolean;
+    reason?: string;
+  } | null>(null);
+  const [statusNotice, setStatusNotice] = React.useState<{
+    tone: 'success' | 'warning';
+    text: string;
+  } | null>(null);
   const [pendingRestore, setPendingRestore] = React.useState<{
     label: string;
     source: BackupRestoreSource;
@@ -87,6 +97,15 @@ export function DataBackupPage() {
     } else {
       setErrorMsg(t(prefRes.error.message, prefRes.error.message));
     }
+    const desktop = getElectronDesktop();
+    if (desktop) {
+      try {
+        const dest = await desktop.getBackupDestination();
+        setDestStatus(dest);
+      } catch {
+        // Ignore if desktop bridge is unavailable
+      }
+    }
   }, [t]);
 
   React.useEffect(() => {
@@ -95,6 +114,26 @@ export function DataBackupPage() {
 
   async function handleChooseFolder() {
     setErrorMsg(null);
+    const desktop = getElectronDesktop();
+    if (desktop) {
+      try {
+        const res = await desktop.browseBackupDestination();
+        if (!res.canceled) {
+          setDestStatus({
+            configuredPath: res.configuredPath,
+            available: res.available,
+            writable: res.writable,
+            reason: res.reason,
+          });
+          if (res.configuredPath) {
+            showToast(t('utilities.folderSelected', { name: res.configuredPath }), res.writable ? 'success' : 'error');
+          }
+        }
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : t('utilities.backupDownloadFailed'));
+      }
+      return;
+    }
     const picker = (window as unknown as {
       showDirectoryPicker?: (opts?: { mode?: 'readwrite' }) => Promise<DirectoryHandleLike>;
     }).showDirectoryPicker;
@@ -116,6 +155,7 @@ export function DataBackupPage() {
   async function handleBackupNow() {
     setBusy(true);
     setErrorMsg(null);
+    setStatusNotice(null);
     try {
       const res = await erpService.createBackupSnapshot('Manual', { requestId: createRequestId() });
       if (!res.ok) {
@@ -128,7 +168,37 @@ export function DataBackupPage() {
         setErrorMsg(t('utilities.backupDownloadFailed'));
         return;
       }
-      // The verified backup now exists in the local backup history. Also hand the user a copy.
+
+      const desktop = getElectronDesktop();
+      if (desktop) {
+        const ext = created.externalCopy;
+        if (ext?.status === 'SUCCESS') {
+          const msg = t('utilities.backupInternalAndExternalSuccess', {
+            path: ext.filePath ?? ext.destinationDir ?? '',
+          });
+          setStatusNotice({ tone: 'success', text: msg });
+          showToast(msg, 'success');
+        } else if (ext?.status === 'FAILED') {
+          const msg = t('utilities.backupInternalOnlyExternalFailed', {
+            reason: ext.error ?? t('utilities.destinationUnavailable'),
+          });
+          setStatusNotice({ tone: 'warning', text: msg });
+          showToast(msg, 'error');
+        } else {
+          const msg = t('utilities.backupInternalOnlyNoExternal');
+          setStatusNotice({ tone: 'success', text: msg });
+          showToast(msg, 'success');
+        }
+        try {
+          setDestStatus(await desktop.getBackupDestination());
+        } catch {
+          // Ignore refresh failure
+        }
+        await loadData();
+        return;
+      }
+
+      // Browser fallback: download a copy
       const file = await erpService.downloadBackupFile(created.id);
       if (!file.ok) {
         await loadData();
@@ -154,17 +224,7 @@ export function DataBackupPage() {
       }
 
       if (!savedToFolder) {
-        const desktop = getElectronDesktop();
-        if (desktop) {
-          const base64Data = await blobToBase64(file.data.blob);
-          const saveRes = await desktop.saveBackupCopy({ defaultFileName: fileName, base64Data });
-          if (saveRes.canceled) {
-            await loadData();
-            return;
-          }
-        } else {
-          triggerFileDownload(fileName, file.data.blob);
-        }
+        triggerFileDownload(fileName, file.data.blob);
       }
 
       showToast(
@@ -286,8 +346,19 @@ export function DataBackupPage() {
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <div className="text-[11px] text-muted">{t('utilities.backupFolderDemo')}</div>
-                <div className="font-semibold text-navy">
-                  {folderHandle?.name ?? t('utilities.browserArchiveDownloads')}
+                <div className="flex flex-wrap items-center gap-2 font-semibold text-navy">
+                  <span>
+                    {destStatus
+                      ? destStatus.configuredPath ?? t('utilities.noExternalDestination')
+                      : folderHandle?.name ?? t('utilities.browserArchiveDownloads')}
+                  </span>
+                  {destStatus ? (
+                    <Badge variant={destStatus.available && destStatus.writable ? 'paid' : 'due'}>
+                      {destStatus.available && destStatus.writable
+                        ? t('utilities.destinationAvailable')
+                        : t('utilities.destinationUnavailable')}
+                    </Badge>
+                  ) : null}
                 </div>
                 <div className="text-[11.5px] text-muted">{t('utilities.folderSessionHint')}</div>
               </div>
@@ -326,6 +397,19 @@ export function DataBackupPage() {
             </div>
           </div>
 
+          {statusNotice ? (
+            <div
+              role="status"
+              className={`rounded-[7px] border px-3 py-2 text-[12.5px] font-medium ${
+                statusNotice.tone === 'warning'
+                  ? 'border-amber-300 bg-amber-50 text-amber-900'
+                  : 'border-emerald-300 bg-emerald-50 text-emerald-900'
+              }`}
+            >
+              {statusNotice.text}
+            </div>
+          ) : null}
+
           {errorMsg ? (
             <div role="alert" className="text-[12.5px] font-medium text-danger">
               {errorMsg}
@@ -334,8 +418,12 @@ export function DataBackupPage() {
 
           <div className="flex flex-wrap items-center gap-2">
             <Button type="button" variant="primary" disabled={busy} onClick={() => void handleBackupNow()}>
-              <Download className="h-4 w-4" />
-              <span>{t('utilities.backupNow')}</span>
+              {busy ? (
+                <RefreshCw className="h-4 w-4 animate-spin" />
+              ) : (
+                <Download className="h-4 w-4" />
+              )}
+              <span>{busy ? t('utilities.backupInProgress') : t('utilities.backupNow')}</span>
             </Button>
 
             <input

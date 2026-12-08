@@ -564,4 +564,40 @@ describe('B7: Day End, Cash Reconciliation, Closed Date Enforcement, Backup & Sa
     expect(dlRes.status).toBe(200);
     expect(dlRes.headers['x-backup-checksum-sha256']).toBe(bkpRes.body.meta.checksum);
   });
+
+  it('mirrors Manual and Automatic backups to configured external destination with matching SHA-256 and handles missing destination gracefully', async () => {
+    const token = await provisionOwnerAndLogin();
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'isysware-ext-bkp-'));
+    const extDir = path.join(tmpRoot, 'ext-drive');
+    fs.mkdirSync(extDir, { recursive: true });
+    const appConfigPath = path.join(tmpRoot, 'app-config.json');
+    fs.writeFileSync(appConfigPath, JSON.stringify({ externalBackupDir: extDir }), 'utf8');
+
+    const prevAppConfig = process.env.ERP_APP_CONFIG_PATH;
+    process.env.ERP_APP_CONFIG_PATH = appConfigPath;
+    try {
+      const m1 = await request(app).post('/api/backups').set('Authorization', `Bearer ${token}`).send({ type: 'Manual' });
+      expect(m1.status).toBe(201);
+      expect(m1.body.meta.externalCopy.status).toBe('SUCCESS');
+      expect(m1.body.meta.externalCopy.checksumMatched).toBe(true);
+      expect(fs.existsSync(m1.body.meta.externalCopy.filePath)).toBe(true);
+
+      const m2 = await request(app).post('/api/backups').set('Authorization', `Bearer ${token}`).send({ type: 'Automatic' });
+      expect(m2.status).toBe(201);
+      expect(m2.body.meta.externalCopy.status).toBe('SUCCESS');
+      expect(m2.body.meta.fileName).not.toBe(m1.body.meta.fileName);
+
+      // Missing/disconnected external destination: internal backup still succeeds, externalCopy reports FAILED
+      fs.rmSync(extDir, { recursive: true, force: true });
+      const m3 = await request(app).post('/api/backups').set('Authorization', `Bearer ${token}`).send({ type: 'Manual' });
+      expect(m3.status).toBe(201);
+      expect(m3.body.meta.status).toBe('SUCCESS');
+      expect(m3.body.meta.externalCopy.status).toBe('FAILED');
+      expect(m3.body.meta.externalCopy.error).toBeTruthy();
+    } finally {
+      if (prevAppConfig === undefined) delete process.env.ERP_APP_CONFIG_PATH;
+      else process.env.ERP_APP_CONFIG_PATH = prevAppConfig;
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
 });

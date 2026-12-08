@@ -58,6 +58,7 @@ export interface BackendStartOptions {
   backendRoot: string;
   databasePath: string;
   backupDir: string;
+  appConfigPath?: string;
   jwtSecret: string;
   desktopToken: string;
   allowedOrigin: string;
@@ -106,6 +107,7 @@ export class BackendManager {
         PORT: String(this.port),
         DATABASE_URL: dbUrl,
         ERP_BACKUP_DIR: options.backupDir,
+        ...(options.appConfigPath ? { ERP_APP_CONFIG_PATH: options.appConfigPath } : {}),
         JWT_SECRET: options.jwtSecret,
         ERP_DESKTOP_TOKEN: options.desktopToken,
         ERP_ALLOWED_ORIGIN: options.allowedOrigin,

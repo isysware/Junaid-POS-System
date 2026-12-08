@@ -713,6 +713,15 @@ export interface OpenDaySummary {
 
 export type DemoBackupType = 'Manual' | 'Automatic' | 'Day End' | 'Before Restore';
 
+export interface ExternalBackupCopyResult {
+  attempted: boolean;
+  status: 'SUCCESS' | 'FAILED' | 'SKIPPED';
+  destinationDir: string | null;
+  filePath?: string;
+  checksumMatched?: boolean;
+  error?: string;
+}
+
 export interface DemoBackupMeta {
   id: string;
   at: string;
@@ -725,6 +734,7 @@ export interface DemoBackupMeta {
   /** Absent for the test double; the backend reports failed attempts so they are never shown as usable. */
   status?: 'SUCCESS' | 'FAILED';
   errorMessage?: string;
+  externalCopy?: ExternalBackupCopyResult;
 }
 
 export type BackupRestoreSource =

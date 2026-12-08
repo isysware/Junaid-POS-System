@@ -11,6 +11,11 @@ import {
 } from './ipcSchemas';
 import { createDesktopLogger, redactValue } from './logger';
 import {
+  getBackupDestinationStatus,
+  resolveOrInitExternalBackupDir,
+  saveBackupDestination,
+} from './backupDestination';
+import {
   APP_ORIGIN,
   ensureDataDirectories,
   isPathProtected,
@@ -111,5 +116,45 @@ describe('E1 Electron Desktop Unit Gates', () => {
     expect(saveBackupCopySchema.safeParse({ defaultFileName: '', base64Data: 'AQID' }).success).toBe(false);
     expect(printHtmlSchema.safeParse({ html: '<div>ok</div>', paperSize: '80mm', copies: 2 }).success).toBe(true);
     expect(printHtmlSchema.safeParse({ html: '<div>ok</div>', paperSize: 'A3' }).success).toBe(false);
+  });
+
+  it('persists external backup destination, handles missing drives without creating them, and updates immediately', () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'isysware-backup-dest-'));
+    const appConfigPath = path.join(tmpRoot, 'config', 'app-config.json');
+    const missingDefault = path.join(tmpRoot, 'nonexistent-drive-d');
+    const validExtDir = path.join(tmpRoot, 'external-usb');
+    fs.mkdirSync(validExtDir, { recursive: true });
+
+    try {
+      // Missing default candidate is never created
+      const initial = resolveOrInitExternalBackupDir(appConfigPath, missingDefault);
+      expect(initial).toBeNull();
+      expect(fs.existsSync(missingDefault)).toBe(false);
+
+      // Default candidate is auto-selected and persisted when available & writable
+      const autoSelected = resolveOrInitExternalBackupDir(appConfigPath, validExtDir);
+      expect(autoSelected).toBe(validExtDir);
+
+      // Saving a new destination persists across reads
+      const secondExtDir = path.join(tmpRoot, 'external-usb-2');
+      fs.mkdirSync(secondExtDir, { recursive: true });
+      const saved = saveBackupDestination(appConfigPath, secondExtDir);
+      expect(saved.configuredPath).toBe(secondExtDir);
+      expect(saved.available).toBe(true);
+      expect(saved.writable).toBe(true);
+
+      const status = getBackupDestinationStatus(appConfigPath, missingDefault);
+      expect(status.configuredPath).toBe(secondExtDir);
+      expect(status.available).toBe(true);
+
+      // Disconnected destination reports unavailable without changing configuredPath
+      fs.rmSync(secondExtDir, { recursive: true, force: true });
+      const disconnected = getBackupDestinationStatus(appConfigPath, missingDefault);
+      expect(disconnected.configuredPath).toBe(secondExtDir);
+      expect(disconnected.available).toBe(false);
+      expect(disconnected.writable).toBe(false);
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
   });
 });

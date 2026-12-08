@@ -228,6 +228,7 @@ if (gotSingleInstanceLock) {
         backendRoot,
         databasePath: dataPaths.databasePath,
         backupDir: dataPaths.backupDir,
+        appConfigPath: dataPaths.appConfigPath,
         jwtSecret,
         desktopToken,
         allowedOrigin: APP_ORIGIN,

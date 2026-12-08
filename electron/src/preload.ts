@@ -77,6 +77,19 @@ const desktopBridge = {
     defaultFileName: string;
     base64Data: string;
   }): Promise<SaveFileResult> => ipcRenderer.invoke('desktop:save-backup-copy', input),
+  getBackupDestination: (): Promise<{
+    configuredPath: string | null;
+    available: boolean;
+    writable: boolean;
+    reason?: string;
+  }> => ipcRenderer.invoke('desktop:get-backup-destination'),
+  browseBackupDestination: (): Promise<{
+    canceled: boolean;
+    configuredPath: string | null;
+    available: boolean;
+    writable: boolean;
+    reason?: string;
+  }> => ipcRenderer.invoke('desktop:browse-backup-destination'),
   openRestoreFile: (): Promise<OpenRestoreFileResult> => ipcRenderer.invoke('desktop:open-restore-file'),
   openImageFile: (): Promise<OpenImageFileResult> => ipcRenderer.invoke('desktop:open-image-file'),
   openImportFile: (): Promise<OpenImportFileResult> => ipcRenderer.invoke('desktop:open-import-file'),

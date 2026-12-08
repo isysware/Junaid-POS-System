@@ -54,6 +54,107 @@ export function resolveBackupDir(): string {
   return path.resolve(path.dirname(getActiveSqliteDbPath()), 'backups');
 }
 
+export interface ExternalBackupCopyResult {
+  attempted: boolean;
+  status: 'SUCCESS' | 'FAILED' | 'SKIPPED';
+  destinationDir: string | null;
+  filePath?: string;
+  checksumMatched?: boolean;
+  error?: string;
+}
+
+export function resolveExternalBackupDir(): string | null {
+  const appConfigPath = process.env.ERP_APP_CONFIG_PATH?.trim();
+  if (appConfigPath && fs.existsSync(appConfigPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(appConfigPath, 'utf8'));
+      if (parsed && typeof parsed === 'object' && typeof parsed.externalBackupDir === 'string') {
+        const trimmed = parsed.externalBackupDir.trim();
+        if (trimmed.length > 0) {
+          return path.resolve(trimmed);
+        }
+      }
+      return null;
+    } catch {
+      // Fall through to env override if app-config.json is unreadable
+    }
+  }
+  const envOverride = process.env.ERP_EXTERNAL_BACKUP_DIR?.trim();
+  return envOverride ? path.resolve(envOverride) : null;
+}
+
+export function mirrorBackupToExternal(
+  sourceFilePath: string,
+  fileName: string,
+  expectedChecksumSha256: string,
+): ExternalBackupCopyResult {
+  const destDir = resolveExternalBackupDir();
+  if (!destDir) {
+    return { attempted: false, status: 'SKIPPED', destinationDir: null };
+  }
+
+  const tempDestPath = path.join(destDir, `.${fileName}.tmp`);
+  const finalDestPath = path.join(destDir, fileName);
+
+  try {
+    if (!fs.existsSync(destDir)) {
+      return {
+        attempted: true,
+        status: 'FAILED',
+        destinationDir: destDir,
+        error: 'External backup destination does not exist or drive is disconnected.',
+      };
+    }
+    const stat = fs.statSync(destDir);
+    if (!stat.isDirectory()) {
+      return {
+        attempted: true,
+        status: 'FAILED',
+        destinationDir: destDir,
+        error: 'External backup destination is not a directory.',
+      };
+    }
+
+    fs.copyFileSync(sourceFilePath, tempDestPath);
+    const copiedChecksum = sha256File(tempDestPath);
+    if (copiedChecksum.toLowerCase() !== expectedChecksumSha256.toLowerCase()) {
+      fs.rmSync(tempDestPath, { force: true });
+      return {
+        attempted: true,
+        status: 'FAILED',
+        destinationDir: destDir,
+        checksumMatched: false,
+        error: 'External backup copy checksum verification failed.',
+      };
+    }
+
+    fs.renameSync(tempDestPath, finalDestPath);
+    return {
+      attempted: true,
+      status: 'SUCCESS',
+      destinationDir: destDir,
+      filePath: finalDestPath,
+      checksumMatched: true,
+    };
+  } catch (err) {
+    if (fs.existsSync(tempDestPath)) {
+      try {
+        fs.rmSync(tempDestPath, { force: true });
+      } catch {
+        // Ignore cleanup failure
+      }
+    }
+    return {
+      attempted: true,
+      status: 'FAILED',
+      destinationDir: destDir,
+      error: err instanceof Error ? err.message : 'External backup copy failed.',
+    };
+  }
+}
+
+let backupCreationInFlight = false;
+
 export function safeResolveBackupFilePath(fileName: string): string {
   const clean = fileName.trim();
   if (
@@ -248,7 +349,12 @@ export async function createBackupSnapshot(options: {
   businessDate?: string;
   ipAddress?: string | null;
   requestId?: string | null;
-}): Promise<DemoBackupMeta & { status: string }> {
+}): Promise<DemoBackupMeta & { status: string; externalCopy?: ExternalBackupCopyResult }> {
+  if (backupCreationInFlight) {
+    throw conflictError('backup.alreadyInProgress');
+  }
+  backupCreationInFlight = true;
+  try {
   await ensureSystemInitialized(prisma);
   const backupDir = resolveBackupDir();
   fs.mkdirSync(backupDir, { recursive: true });
@@ -308,7 +414,9 @@ export async function createBackupSnapshot(options: {
         requestId: options.requestId ?? null,
       });
 
-      return toBackupMetaDto(record);
+      const externalCopy = mirrorBackupToExternal(finalPath, fileName, inspection.checksumSha256);
+
+      return { ...toBackupMetaDto(record), externalCopy };
     } catch (err) {
       if (fs.existsSync(tempPath)) {
         fs.rmSync(tempPath, { force: true });
@@ -346,7 +454,10 @@ export async function createBackupSnapshot(options: {
 
       throw err;
     }
+  } finally {
+    backupCreationInFlight = false;
   }
+}
 
 export async function listBackupHistory(): Promise<
     Array<DemoBackupMeta & { status: string; errorMessage?: string; restoredAt?: string }>
