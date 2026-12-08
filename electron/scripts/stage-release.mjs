@@ -73,6 +73,10 @@ fs.copyFileSync(path.join(backendSrc, 'prisma', 'schema.prisma'), path.join(back
 fs.cpSync(path.join(backendSrc, 'prisma', 'migrations'), path.join(backendDst, 'prisma', 'migrations'), {
   recursive: true,
 });
+const clientSeedSrc = path.join(backendSrc, 'prisma', 'client-seed.sqlite');
+if (fs.existsSync(clientSeedSrc)) {
+  fs.copyFileSync(clientSeedSrc, path.join(backendDst, 'prisma', 'client-seed.sqlite'));
+}
 
 // The exact dependency tree that passed the test suites, with development packages removed.
 console.log('Copying backend node_modules ...');

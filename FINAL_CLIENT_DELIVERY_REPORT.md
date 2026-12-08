@@ -1,10 +1,22 @@
 # Junaid POS System — Final Ready-to-Use Client Delivery Report (v1.0.3)
 
 **Date:** 2026-12-08  
-**Installer:** `release/client-delivery/iSysware-Trading-ERP-Setup-1.0.3-Client-x64.exe`  
-**Size:** `188,063,472` bytes  
-**SHA-256:** `BE2EF1536A56FFF274C5BCC5B81AA95BE0742919373C5F5B282A9DAEBA6B20F7`  
-**Standard v1.0.3 Installer Preserved:** `release/client-delivery/iSysware-Trading-ERP-Setup-1.0.3-x64.exe`
+**Installer (v1.0.4 Client):** `release/client-delivery/iSysware-Trading-ERP-Setup-1.0.4-Client-x64.exe`  
+**Size:** `188,074,678` bytes  
+**SHA-256:** `8DD6B118E4E2F9650638BF8A409A33A6DF06A650A5969B356842FC6DB21741FE`  
+**Previous Installers Preserved:** `iSysware-Trading-ERP-Setup-1.0.3-x64.exe`, `iSysware-Trading-ERP-Setup-1.0.3-Client-Fixed-x64.exe`, `iSysware-Trading-ERP-Setup-1.0.2-x64.exe`
+
+---
+
+## 0. Root Cause & Fix (v1.0.4-Client)
+
+- **Root Cause 1 (Packaging):** `electron/scripts/stage-release.mjs` previously omitted `client-seed.sqlite` from `release/stage/backend/prisma/`. Fixed by copying `backend/prisma/client-seed.sqlite` during staging.
+- **Root Cause 2 (Username Validation):** Canonical `auth.schemas.ts` restricts usernames to `/^[a-z0-9._-]{2,40}$/` (no `@`). Updated `client-seed.sqlite` Protected Owner username to `admin` (`Display Name: Super Admin`).
+- **Packaged Runtime Verification (Isolated Temp Workspace):**
+  - `prepareAndMigrateDatabase` initialized `trading_erp.sqlite` from packaged `resources/backend/prisma/client-seed.sqlite`
+  - `WorkspaceConfig.isOwnerInitialized`: `true` (opens directly to Login)
+  - `User`: `username: "admin"`, `displayName: "Super Admin"`, `isProtectedOwner: true`, `active: true`
+  - `verifyPassword` against packaged `scrypt` hash: `true`
 
 ---
 
