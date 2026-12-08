@@ -108,6 +108,38 @@ export async function prepareAndMigrateDatabase(params: {
   let safetyBackupPath: string | null = null;
   let pendingMigrations = knownMigrations;
 
+  if (!dbExisted) {
+    const clientSeedPath = path.join(backendRoot, 'prisma', 'client-seed.sqlite');
+    if (fs.existsSync(clientSeedPath)) {
+      fs.mkdirSync(path.dirname(databasePath), { recursive: true });
+      fs.copyFileSync(clientSeedPath, databasePath);
+      const todayIso = new Date().toLocaleDateString('en-CA');
+      const setDateScript = `
+        const { PrismaClient } = require(process.env.PRISMA_CLIENT_PATH);
+        (async () => {
+          const prisma = new PrismaClient({ datasources: { db: { url: process.env.DATABASE_URL } } });
+          try {
+            await prisma.workspaceConfig.updateMany({ data: { businessDate: ${JSON.stringify(todayIso)} } });
+          } finally {
+            await prisma.$disconnect();
+          }
+        })().catch((e) => { console.error(e.message || String(e)); process.exit(1); });
+      `;
+      await runPrismaInspectScript({
+        nodeExecPath,
+        backendRoot,
+        databasePath,
+        script: setDateScript,
+      });
+      logger.info('Initialized fresh client database from preconfigured seed', { businessDate: todayIso });
+      return {
+        isFreshInstall: true,
+        appliedCount: knownMigrations.length,
+        safetyBackupPath: null,
+      };
+    }
+  }
+
   if (dbExisted) {
     // Inspect existing schema compatibility before touching the database.
     const inspectScript = `
